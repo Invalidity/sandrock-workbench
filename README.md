@@ -53,9 +53,18 @@ flowchart LR
     F[Back up save] --> G[Copies your newest save file]
 ```
 
-## Build and install
+## Install
 
-There is no ready-made download yet, so you build the plugin yourself. You need [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) (x64, Mono) in the game folder, and the .NET SDK.
+1. Install [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) (x64, Mono) in the game folder and start the game once.
+2. Download the ZIP from the [releases page](https://github.com/Invalidity/sandrock-workbench/releases).
+3. Close the game and extract the ZIP into the game folder, the one that holds `Sandrock.exe`.
+4. Start the game, load a save and press Insert.
+
+To remove the mod, delete `BepInEx\plugins\SandrockWorkbench\`.
+
+## Build from source
+
+You need the .NET SDK and BepInEx 5 in the game folder.
 
 ```powershell
 cd src\SandrockWorkbench
