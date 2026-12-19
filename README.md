@@ -66,3 +66,7 @@ To run the self-test, set `AutoTestPlayer` under `[Dev]` in `BepInEx\config\inva
 Five existing mods were studied to find which game functions matter: AI Menu, Sandrock Companion, NPC Call, Anywhere Chest and Item Spawner. No code was copied from them.
 
 My Time at Sandrock belongs to Pathea Games. This project is not affiliated with them.
+
+## Licence
+
+[MIT](LICENSE). It covers this code only, not the game or its files.
