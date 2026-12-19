@@ -1,0 +1,90 @@
+using System;
+using System.Collections;
+using Pathea.ActorNs;
+using Pathea.FrameworkNs;
+using Pathea.SummaryNs;
+using SandrockWorkbench.Ui;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace SandrockWorkbench;
+
+internal sealed class Host : MonoBehaviour
+{
+    public static Host Self { get; private set; }
+    public Menu Menu { get; private set; }
+
+    private Actor lastActor;
+    private Guid? lastCharacter;
+    public QuickBar QuickBar { get; private set; }
+
+    private void Awake() => Self = this;
+
+    private void Start()
+    {
+        QuickBar = QuickBar.Create(transform);
+        string player = Plugin.AutoTestPlayer.Value.Trim();
+        if (player.Length > 0) StartCoroutine(new DevTest(this, player).Run());
+    }
+
+    private void Update()
+    {
+        if (Menu.CapturingKey) return;
+        if (Input.GetKeyDown(Plugin.MenuKey.Value) && !IsTyping(Plugin.MenuKey.Value)) Toggle();
+        else if (Menu != null && Menu.Open && Input.GetKeyDown(KeyCode.Escape)) Menu.Close();
+        else if (Menu == null || !Menu.Open) Hotkeys.Update();
+    }
+
+    private void LateUpdate()
+    {
+        if (!Game.InGame || Game.Loading) return;
+        if (Game.Actor != lastActor)
+        {
+            // Each loaded save builds a new player, and spots or people from
+            // the last one mean nothing here.
+            lastActor = Game.Actor;
+            Travel.BackStack.Clear();
+            // Cheats meant for one character must not follow into another's save.
+            var character = Module<SummaryModule>.Self.curPlayerIdentity.guid;
+            if (lastCharacter.HasValue && lastCharacter != character) Features.AllOff();
+            lastCharacter = character;
+        }
+        Features.TickAll();
+    }
+
+    // A letter or digit bound as the menu key must not close the menu while it
+    // is being typed into a text box, the menu's or the game's.
+    public static bool IsTyping(KeyCode key)
+    {
+        bool prints = key >= KeyCode.Space && key <= KeyCode.Z || key >= KeyCode.Keypad0 && key <= KeyCode.KeypadEquals;
+        var box = prints && EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+        if (box == null) return false;
+        return box.TryGetComponent<TMP_InputField>(out var tmp) && tmp.isFocused || box.TryGetComponent<InputField>(out var old) && old.isFocused;
+    }
+
+    private void Toggle()
+    {
+        Menu ??= Menu.Create(transform);
+        if (Menu.Open) Menu.Close();
+        else Menu.Show();
+    }
+
+    // For actions that open one of the game's own windows: the menu has to give
+    // input back a frame before the game window asks for it.
+    public void CloseThen(Action open) => StartCoroutine(CloseThenRun(open));
+
+    private IEnumerator CloseThenRun(Action open)
+    {
+        if (Menu != null && Menu.Open) Menu.Close();
+        yield return null;
+        open();
+    }
+
+    public void OpenForTest()
+    {
+        Menu ??= Menu.Create(transform);
+        if (!Menu.Open) Menu.Show();
+    }
+}
