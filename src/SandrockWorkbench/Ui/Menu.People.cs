@@ -129,10 +129,15 @@ internal sealed partial class Menu
         GroupTitle(col.transform, "Relationship  <color=#f0a25e>Writes to save</color>");
         var row = Kit.Row(col.transform, 6, 0, 0, 0, "Favour");
         Kit.Size(row, h: 34);
-        Kit.Size(Kit.Button(row.transform, "+100 favour", () => Try(p.Name, () => Done(People.AddFavor(p, 100))), Kit.Look.Normal, 34), flexW: 1);
+        Kit.Size(Kit.Button(row.transform, "+100 favour", () => Try(p.Name, () => BeforeWrite("+100 favour with " + p.Name, () => Done(People.AddFavor(p, 100)))), Kit.Look.Normal, 34), flexW: 1);
         Kit.Size(Kit.Button(row.transform, maxConfirm ? "Confirm max" : "Max", () => Try(p.Name, () =>
         {
-            if (maxConfirm) { maxConfirm = false; Done(People.MaxFavor(p)); return; }
+            if (maxConfirm || !OfferedHere)
+            {
+                maxConfirm = false;
+                BeforeWrite("Max favour with " + p.Name, () => Done(People.MaxFavor(p)));
+                return;
+            }
             maxConfirm = true;
             RefreshPersonDetail();
             Say("Raises " + p.Name + " to the top of the current relationship. Click again to confirm.");

@@ -24,7 +24,7 @@ internal static class PlayerFeatures
     private static float takenMult = 1f;
     private static float knowledgeMult = 1f;
     private static float regenTimer;
-    private static readonly Locker FallLock = new Locker();
+    internal static readonly Locker FallLock = new Locker();
     private static readonly ProficiencyType[] Branches = { ProficiencyType.Gather, ProficiencyType.Workshop, ProficiencyType.Fight, ProficiencyType.Social };
 
     private static readonly Type Own = typeof(PlayerFeatures);
@@ -82,17 +82,19 @@ internal static class PlayerFeatures
 
     public static IEnumerable<Feature> Movement()
     {
-        var walk = new Patch(AccessTools.Method(typeof(Actor), nameof(Actor.GetWalkSpeed)), postfix: nameof(ScaleSpeed), owner: Own);
-        var run = new Patch(AccessTools.Method(typeof(Actor), nameof(Actor.GetRunSpeed)), postfix: nameof(ScaleSpeed), owner: Own);
-        var fastRun = new Patch(AccessTools.Method(typeof(Actor), nameof(Actor.GetFastRunSpeed)), postfix: nameof(ScaleSpeed), owner: Own);
+        // The game reads these for the running animation, and the second set for
+        // the movement itself.
+        var speeds = new[] { nameof(Actor.GetWalkSpeed), nameof(Actor.GetRunSpeed), nameof(Actor.GetFastRunSpeed) }
+            .Select(n => new Patch(AccessTools.Method(typeof(Actor), n), postfix: nameof(ScaleSpeed), owner: Own))
+            .Concat(new[] { ".get_WalkSpeed", ".get_RunSpeed", ".get_RunFastSpeed" }
+                .Select(n => new Patch(Explicit(typeof(ActionCmpt), n), postfix: nameof(ScaleMove), owner: Own))).ToList();
         var jump = new Patch(Explicit(typeof(ActionCmpt), ".get_JumpHeight"), postfix: nameof(ScaleJump), owner: Own);
 
-        var speed = Features.Slider(S, "Movement", "speed", "Move speed", "Walking, running and sprinting", 1f, 3f, 0.1f, "×");
+        var speed = Features.Slider(S, "Movement", "speed", "Move speed", "Walking, running and sprinting on foot", 1f, 3f, 0.1f, "×");
         speed.OnSlide = v =>
         {
             speedMult = v;
-            bool on = v != 1f;
-            walk.Set(on); run.Set(on); fastRun.Set(on);
+            foreach (var p in speeds) p.Set(v != 1f);
         };
         yield return speed;
 
@@ -195,6 +197,11 @@ internal static class PlayerFeatures
         var a = Game.Actor;
         float hp = a.GetAttr(ActorRunTimeAttrType.Hp), max = a.GetAttr(ActorAttrType.HpMax);
         if (hp > 0f && hp < max) a.SetAttr(ActorRunTimeAttrType.Hp, Mathf.Min(max, hp + max * 0.01f));
+    }
+
+    private static void ScaleMove(ActionCmpt __instance, ref float __result)
+    {
+        if (__instance == Game.Actor?.actionCmpt) __result *= speedMult;
     }
 
     private static void ScaleJump(ActionCmpt __instance, ref float __result)

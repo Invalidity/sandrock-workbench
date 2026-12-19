@@ -315,6 +315,12 @@ internal sealed class Hover : MonoBehaviour, IPointerEnterHandler, IPointerExitH
     public void OnPointerExit(PointerEventData e) { inside = false; if (img) img.color = normal; }
 }
 
+internal sealed class Released : MonoBehaviour, IPointerUpHandler
+{
+    public Action Run;
+    public void OnPointerUp(PointerEventData e) => Run();
+}
+
 internal sealed class Switch : MonoBehaviour, IPointerClickHandler
 {
     private Image bg;

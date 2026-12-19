@@ -66,8 +66,11 @@ internal static class WorldFeatures
     public static IEnumerable<Feature> Fishing()
     {
         var lose = new Patch(AccessTools.Method(typeof(SandFishingGame), nameof(SandFishingGame.GetCurFailFactor)), postfix: nameof(NoLoss), owner: Own);
-        var fish = Features.Toggle(S, "Gathering", "fish", "Fish never break free", "The catch bar never drops. You still make the final catch");
-        fish.OnToggle = lose.Set;
+        var flee = new Patch(AccessTools.Method(typeof(Pathea.SandFishNs.Fish), nameof(Pathea.SandFishNs.Fish.TryEscapeByFishNet)), prefix: nameof(StayCalm), owner: Own);
+        var scare = new Patch(AccessTools.Method(typeof(Pathea.SandFishNs.Fish), nameof(Pathea.SandFishNs.Fish.TryScareByFishNet)), prefix: nameof(StayCalm), owner: Own);
+        var fish = Features.Toggle(S, "Gathering", "fish", "Fish do not flee the net", "Sandfishing. They stay where they are when you throw it");
+        // The game has a second, older minigame with a catch bar. The first patch is for that one.
+        fish.OnToggle = on => { lose.Set(on); flee.Set(on); scare.Set(on); };
         yield return fish;
     }
 
@@ -92,4 +95,6 @@ internal static class WorldFeatures
     private static void ScaleDrops(ref float percent) => percent *= dropMult;
 
     private static void NoLoss(ref float __result) => __result = 0f;
+
+    private static bool StayCalm() => false;
 }

@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using BepInEx;
 using BepInEx.Configuration;
 using Pathea;
+using Pathea.DistributeChannelNs;
 using Pathea.FrameworkNs;
 using Pathea.ItemNs;
+using Pathea.SummaryNs;
 using Pathea.UISystemV2.UIUtil;
 using TMPro;
 using UnityEngine;
@@ -31,7 +35,6 @@ internal sealed partial class Menu : MonoBehaviour
     private TextMeshProUGUI status;
     private TMP_InputField search;
     private string section = "Player", query = "";
-    private readonly Locker clock = new Locker();
     private TextMeshProUGUI pausedNote;
     private bool openedFree;
 
@@ -73,7 +76,7 @@ internal sealed partial class Menu : MonoBehaviour
         Open = true;
         capture.Hold();
         openedFree = Game.Blocked == null;
-        ApplyClock();
+        ShowPause();
         window.localScale = Vector3.one * Plugin.MenuScale.Value;
         Say(Game.InGame ? "The game ignores your keys and mouse until you close the menu." : "Load a save first. Settings works now.");
         Rebuild();
@@ -83,18 +86,15 @@ internal sealed partial class Menu : MonoBehaviour
     {
         Open = false;
         capturing = null;
-        Game.Time?.RemovePauseLock(clock);
+        ClosePrompt();
         capture.Release();
         gameObject.SetActive(false);
     }
 
-    private void ApplyClock()
-    {
-        bool pause = Plugin.PauseClock.Value && Game.InGame;
-        Game.Time?.RemovePauseLock(clock);
-        if (pause) Game.Time.AddPauseLock(clock);
-        pausedNote.text = pause ? "Clock and input paused. Enemies still move" : "Game input paused";
-    }
+    private void ShowPause() => pausedNote.text =
+        !Game.InGame || Plugin.Pause.Value == PauseMode.Nothing ? "Game input paused"
+        : Plugin.Pause.Value == PauseMode.WholeGame ? "Game paused"
+        : "Clock and input paused. Enemies still move";
 
     private void OnDestroy() => capture.Release();
 
@@ -336,14 +336,16 @@ internal sealed partial class Menu : MonoBehaviour
         }
         b = Kit.Button(parent, f.Verb, () =>
         {
-            if (f.Confirm && !armed && Game.InGame)
+            // The first write of a character asks about a backup instead.
+            if (f.Confirm && !armed && Game.InGame && OfferedHere)
             {
                 Arm(true);
                 Say(f.Label + ": " + f.Hint + ". Click again to confirm.");
                 return;
             }
             if (armed) Arm(false);
-            Say(RunAction(f));
+            if (f.WritesSave) BeforeWrite(f.Label, () => Say(RunAction(f)));
+            else Say(RunAction(f));
         }, Kit.Look.Normal, 32);
         if (f.Confirm) Kit.Size(b, 90);
     }
@@ -625,23 +627,42 @@ internal sealed partial class Menu : MonoBehaviour
         var img = box.gameObject.AddComponent<Image>();
         img.sprite = Kit.Rounded; img.type = Image.Type.Sliced; img.color = Theme.Surface;
 
-        SettingRow(box.transform, "Menu scale", "Size of this window", r =>
+        SettingRow(box.transform, "Menu scale", "Size of this window. Changes when you let go", r =>
         {
             var shown = Kit.Label(r, Plugin.MenuScale.Value.ToString("0.0") + "×", 14);
-            Kit.Slider(r, 0.8f, 1.6f, Plugin.MenuScale.Value, v =>
+            var slider = Kit.Slider(r, 0.8f, 1.6f, Plugin.MenuScale.Value, v =>
             {
                 v = Mathf.Round(v * 10) / 10f;
                 Plugin.MenuScale.Value = v;
-                window.localScale = Vector3.one * v;
                 shown.text = v.ToString("0.0") + "×";
             });
+            // Resizing during the drag would move the slider away from the mouse.
+            slider.gameObject.AddComponent<Released>().Run = () => window.localScale = Vector3.one * Plugin.MenuScale.Value;
             shown.transform.SetAsLastSibling();
             Kit.Size(shown, 52, 26);
         });
-        SettingRow(box.transform, "Keep switches on after a restart", "Off: every switch and slider starts at normal", r =>
-            Kit.Switch(r, Plugin.KeepSwitches.Value, on => { Plugin.KeepSwitches.Value = on; Say(on ? "Switches will be restored next time." : "Switches will start off next time."); }));
-        SettingRow(box.transform, "Pause the clock while this menu is open", "Enemies still move", r =>
-            Kit.Switch(r, Plugin.PauseClock.Value, on => { Plugin.PauseClock.Value = on; ApplyClock(); Say(on ? "The clock stops while the menu is open." : "The clock keeps running."); }));
+        SettingRow(box.transform, "Remember my switches for this character", "They come back when this character loads, also after a restart. Other characters start with everything off", r =>
+        {
+            if (!Game.InGame) { Kit.Size(Kit.Label(r, "Load a save first", 13, Theme.Dim), 130, 26); return; }
+            Kit.Switch(r, Features.Remembered, on =>
+            {
+                Features.Remember(Module<SummaryModule>.Self.GetCurPlayerGuid(), on);
+                Say(on ? "Switches and sliders will come back when this character loads." : "This character will start with everything off.");
+            });
+        });
+        SettingRow(box.transform, "Pause while this menu is open", "Whole game also stops enemies, conversations and sound", r =>
+        {
+            void Choice(PauseMode mode, string text, string said) => Kit.Button(r, text, () =>
+            {
+                Plugin.Pause.Value = mode;
+                ShowPause();
+                Rebuild();
+                Say(said);
+            }, Plugin.Pause.Value == mode ? Kit.Look.ChipOn : Kit.Look.Chip, 32);
+            Choice(PauseMode.WholeGame, "Whole game", "Everything stops while the menu is open.");
+            Choice(PauseMode.ClockOnly, "Clock only", "Only the clock stops. Enemies still move.");
+            Choice(PauseMode.Nothing, "Nothing", "The game keeps running while the menu is open.");
+        });
         SettingRow(box.transform, "Quick bar", "With the menu closed, lists what is switched on", r =>
             Kit.Switch(r, Plugin.ShowQuickBar.Value, on => { Plugin.ShowQuickBar.Value = on; Say(on ? "Quick bar on." : "Quick bar off."); }));
 
@@ -653,6 +674,13 @@ internal sealed partial class Menu : MonoBehaviour
         KeyRow(keys.transform, "Back", "During play: undo the last jump or summon. Delete clears the key", Plugin.BackKey);
         KeyRow(keys.transform, "Go to map marker", "During play. Delete clears the key", Plugin.MarkerKey);
 
+        GroupTitle(body, "Bug reports");
+        var report = Kit.Column(body, 0, 0, "Report");
+        var reportImg = report.gameObject.AddComponent<Image>();
+        reportImg.sprite = Kit.Rounded; reportImg.type = Image.Type.Sliced; reportImg.color = Theme.Surface;
+        SettingRow(report.transform, Versions, "Include this line and LogOutput.log when you report a problem", r =>
+            Kit.Button(r, "Open log folder", () => Try("Open log folder", () => { Process.Start(Paths.BepInExRootPath); Say("Opened the folder with LogOutput.log."); }), Kit.Look.Normal, 32));
+
         GroupTitle(body, "Game build check");
         string check = Features.Broken.Count == 0
             ? "Every feature found its game hooks on this build."
@@ -660,6 +688,11 @@ internal sealed partial class Menu : MonoBehaviour
         var c = Kit.Label(body, check, 13, Features.Broken.Count == 0 ? Theme.Dim : Theme.Warn);
         Kit.Size(c, h: 22);
     }
+
+    // The game's GetInfo would name the store too, but it adds the player's account ID.
+    public static string Versions =>
+        "Game " + Pathea.Version.GetDetailString() + " (" + Singleton<ChannelMgr>.Instance.GetChannelName() + "), Workbench " + Plugin.Version
+        + ", BepInEx " + typeof(BaseUnityPlugin).Assembly.GetName().Version;
 
     private void KeyRow(Transform parent, string label, string hint, ConfigEntry<KeyCode> entry) =>
         SettingRow(parent, label, hint, r => Kit.Button(r, capturing == entry ? "Press a key…" : Hotkeys.Show(entry.Value), () =>

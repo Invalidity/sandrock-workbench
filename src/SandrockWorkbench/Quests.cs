@@ -1,9 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using BepInEx;
 using Pathea;
 using Pathea.FrameworkNs;
 using Pathea.ItemNs;
@@ -11,7 +9,6 @@ using Pathea.MissionNs;
 using Pathea.NpcNs;
 using Pathea.ScenarioNs;
 using Pathea.StoryScript;
-using Pathea.SummaryNs;
 using Porting;
 using UnityEngine;
 
@@ -261,20 +258,5 @@ internal static class Quests
     {
         var npc = step.SubmitNpc > 0 ? Module<NpcMgr>.Self.GetNpc(step.SubmitNpc) : null;
         return npc == null ? "" : " Hand in to " + npc.NpcName + ".";
-    }
-
-    // Outside the game's save folder, where the Epic cloud sync would overwrite
-    // or restore it.
-    public static string BackupFolder => Path.Combine(Paths.BepInExRootPath, "SandrockWorkbench-backups");
-
-    public static string BackUpSave()
-    {
-        var slot = Module<SummaryModule>.Self.GetCurPlayerSummary()?.GetNewestSlot();
-        if (string.IsNullOrEmpty(slot?.fileName)) return "This character has no save yet. Save the game first.";
-        string source = Directory.GetFiles(ProjectPath.Archive, "*.save", SearchOption.AllDirectories).FirstOrDefault(f => Path.GetFileName(f) == slot.fileName);
-        if (source == null) return "The save file " + slot.fileName + " is not on disk. Save the game first.";
-        Directory.CreateDirectory(BackupFolder);
-        File.Copy(source, Path.Combine(BackupFolder, DateTime.Now.ToString("yyyy-MM-dd HHmmss ") + slot.fileName));
-        return "Copied your newest save, from " + File.GetLastWriteTime(source).ToString("d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture) + ", to BepInEx\\SandrockWorkbench-backups.";
     }
 }

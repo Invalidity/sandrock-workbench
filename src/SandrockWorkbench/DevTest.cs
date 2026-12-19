@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using BepInEx;
 using HarmonyLib;
 using Pathea;
@@ -41,7 +42,8 @@ using UnityEngine.UI;
 namespace SandrockWorkbench;
 
 // Development self-test. Runs only when BepInEx config [Dev] AutoTestPlayer
-// names a player: loads that player's newest save from the title screen,
+// names a player: loads that player's save from the title screen (the newest, or
+// the pinned one from the runner script),
 // exercises every feature, takes screenshots of the menu, writes a report
 // next to LogOutput.log and quits. Only the save test writes: one file in an
 // empty manual slot of that player, then an overwrite, then it removes it.
@@ -74,6 +76,11 @@ internal sealed class DevTest
         Application.runInBackground = true;
         Directory.CreateDirectory(dir);
         foreach (var f in Directory.GetFiles(dir)) File.Delete(f);
+        // The player's own remembered switches stay out of the test.
+        Features.MemoryFolder = dir;
+        // So do the player's keys and other settings. The runner script puts the
+        // config file back afterwards.
+        foreach (var setting in Plugin.Cfg.Select(c => c.Value).Where(c => c != Plugin.AutoTestPlayer).ToList()) setting.BoxedValue = setting.DefaultValue;
         Log("Waiting for the title screen");
 
         float t0 = Time.realtimeSinceStartup;
@@ -96,11 +103,22 @@ internal sealed class DevTest
             break;
         }
         if (slot == null) { Log("Timed out waiting for save summaries."); Flush(); yield break; }
-        Log($"Loading {foundName}: {slot.fileName}");
+        // The runner can hand over a fixed save, so that results do not depend on
+        // how far the player has got. The game takes a name relative to its save
+        // folder, which lets it read the file without putting it there.
+        string load = slot.fileName, pinned = Path.Combine(dir, "pinned", player + ".save");
+        if (File.Exists(pinned))
+        {
+            string folder = Path.GetDirectoryName(Directory.GetFiles(ProjectPath.Archive, slot.fileName, SearchOption.AllDirectories).First());
+            load = string.Concat(Enumerable.Repeat("..\\", folder.Split('\\').Length - 1)) + pinned.Substring(Path.GetPathRoot(pinned).Length);
+        }
+        Log($"Loading {foundName}: {(load == slot.fileName ? load : "the pinned save")}");
         yield return new WaitForSecondsRealtime(3);
 
-        yield return LoadSave(slot.fileName);
+        yield return LoadSave(load);
         if (!Game.InGame) { Log("The save did not load."); Flush(); yield break; }
+        string loaded = Module<SummaryModule>.Self.GetCurPlayerSummary()?.PlayerName;
+        if (loaded != player) { Log($"Loaded {loaded} instead of {player}. Stopping before anything is written."); Flush(); yield break; }
         Log($"In game: scene {Game.Scene}, position {Game.PlayerPos}");
         yield return new WaitForSecondsRealtime(12);
 
@@ -191,6 +209,9 @@ internal sealed class DevTest
 
         var before = SaveFiles();
         bool started = save.RequestManual(slot, false);
+        var folders = BackupFolders();
+        bool copied = SaveBackup.All(out string during);
+        Check("full backup waits for a save", !copied && BackupFolders().SequenceEqual(folders), during);
         yield return WaitSaved();
         var first = SaveFiles().Except(before).ToList();
         Check("save writes one new file", started && first.Count == 1 && !before.Except(SaveFiles()).Any(), $"slot {slot}: " + string.Join(", ", first));
@@ -238,11 +259,17 @@ internal sealed class DevTest
         Check("permanent stats and level survive a reload", a.GetAttr(ActorAttrType.HpMax) == hp && a.GetAttr(ActorAttrType.Def) == def && a.GetLevel() == level, $"health {hp} -> {a.GetAttr(ActorAttrType.HpMax)}, defence {def} -> {a.GetAttr(ActorAttrType.Def)}, level {a.GetLevel()}");
         Check("Back list is empty after loading a save", Travel.BackStack.Count == 0);
 
-        // An automatic save goes through the same repaired call.
-        Module<Save>.Self.RequestAuto();
-        yield return WaitSaved();
-        var auto = SaveFiles().Except(before).Except(made).ToList();
-        Check("automatic save writes a file", auto.Count == 1 && auto[0].StartsWith("Auto"), string.Join(", ", auto));
+        // An automatic save goes through the same repaired call. With every
+        // automatic slot taken the game would delete the player's oldest one.
+        var auto = new List<string>();
+        if (Module<SummaryModule>.Self.GetCurPlayerSummary().autoSlots.All(s => !string.IsNullOrEmpty(s.fileName))) Log("Both automatic slots are taken; automatic save skipped.");
+        else
+        {
+            Module<Save>.Self.RequestAuto();
+            yield return WaitSaved();
+            auto = SaveFiles().Except(before).Except(made).ToList();
+            Check("automatic save writes a file", auto.Count == 1 && auto[0].StartsWith("Auto"), string.Join(", ", auto));
+        }
         foreach (var f in made.Concat(auto)) Module<ArchiveMgr>.Self.Delete(f);
         yield return new WaitForSecondsRealtime(3);
         Check("reload test saves removed", SaveFiles().OrderBy(x => x).SequenceEqual(before.OrderBy(x => x)));
@@ -250,6 +277,16 @@ internal sealed class DevTest
 
     private static List<string> SaveFiles() =>
         Directory.GetFiles(ProjectPath.Archive, "*.save", SearchOption.AllDirectories).Select(Path.GetFileName).ToList();
+
+    private static List<string> BackupFolders() =>
+        Directory.Exists(SaveBackup.Folder) ? Directory.GetDirectories(SaveBackup.Folder).OrderBy(d => d).ToList() : new List<string>();
+
+    private static List<string> HashSaves(string root)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        return Directory.GetFiles(root, "*.save", SearchOption.AllDirectories)
+            .Select(f => Path.GetFileName(f) + " " + BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(f)))).OrderBy(x => x).ToList();
+    }
 
     private static IEnumerator WaitSaved()
     {
@@ -322,9 +359,11 @@ internal sealed class DevTest
 
         F("fall").SetOn(true);
         yield return null; yield return null;
-        bool locked = a.motorCmpt.fallInjuryLock.IsLocked();
+        // The game holds this lock too, for 10 seconds after a load among others.
+        var holders = a.motorCmpt.fallInjuryLock.list;
+        bool locked = holders.Contains(PlayerFeatures.FallLock);
         F("fall").SetOn(false);
-        Check("no fall damage locks and unlocks", locked && !a.motorCmpt.fallInjuryLock.IsLocked());
+        Check("no fall damage locks and unlocks", locked && !holders.Contains(PlayerFeatures.FallLock), holders.Count + " held by the game");
 
         foreach (var (id, attr, add) in new[] { ("maxhp", ActorAttrType.HpMax, 50f), ("maxsp", ActorAttrType.SpMax, 20f), ("maxcp", ActorAttrType.CpMax, 10f), ("attack", ActorAttrType.Att_u, 5f), ("defence", ActorAttrType.Def, 5f) })
         {
@@ -416,6 +455,48 @@ internal sealed class DevTest
         gathered = true;
         Check("a real tree or rock takes 5x damage", one > 0f && Mathf.Abs(five - one * 5f) < 0.01f, $"{(rock != null ? rock.name : tree.name)}: {one} -> {five}");
         yield return null;
+    }
+
+    private bool moved;
+
+    // Real ground covered, because the game has one speed for the animation and
+    // another for the movement.
+    private IEnumerator TestMove()
+    {
+        if (moved) yield break;
+        var p = Game.Player;
+        var start = p.GamePos;
+        const float Clear = 20f;
+        bool Open(Vector3 d) => !Physics.CapsuleCast(start + Vector3.up * 0.7f, start + Vector3.up * 1.5f, 0.4f, d, Clear, ~0, QueryTriggerInteraction.Ignore)
+            && Enumerable.Range(1, 10).All(i => Physics.Raycast(start + d * (Clear / 10 * i) + Vector3.up * 1.5f, Vector3.down, 3f, ~0, QueryTriggerInteraction.Ignore));
+        var ways = Enumerable.Range(0, 24).Select(i => Quaternion.Euler(0, i * 15, 0) * Vector3.forward).Where(Open).ToList();
+        if (ways.Count == 0) { Log("No 20 m of open ground here."); yield break; }
+
+        var locker = new Locker();
+        p.moveInputLock.Add(locker);
+        var speed = new float[3];
+        for (int i = 0; i < 3; i++)
+        {
+            F("speed").SetValue(i == 1 ? 2f : 1f);
+            p.GamePos = start;
+            yield return new WaitForSeconds(0.5f);
+            float t = Time.time, t0 = 0;
+            Vector3 from = start;
+            while (Time.time - t < 1.2f)
+            {
+                var d = Quaternion.Euler(0, -p.cameraTrans.eulerAngles.y, 0) * ways[0];
+                p.UpdateMoveState(new Vector2(d.x, d.z));
+                if (t0 == 0 && Time.time - t > 0.7f) { t0 = Time.time; from = p.GamePos; }
+                yield return null;
+            }
+            speed[i] = Vector3.Distance(Flat(from), Flat(p.GamePos)) / (Time.time - t0);
+            p.UpdateMoveState(Vector2.zero);
+        }
+        p.moveInputLock.Remove(locker);
+        p.GamePos = start;
+        yield return new WaitForSeconds(0.5f);
+        moved = true;
+        Check("running really is 2x as fast", speed[0] > 1f && speed[1] > speed[0] * 1.7f && Mathf.Abs(speed[2] - speed[0]) < speed[0] * 0.2f, $"1x {speed[0]:0.0} m/s, 2x {speed[1]:0.0} m/s, back to {speed[2]:0.0} m/s");
     }
 
     private IEnumerator TestJump()
@@ -520,6 +601,11 @@ internal sealed class DevTest
             float minutes = sup.GetSupportMinutes(10f);
             F("fuel").SetOn(false);
             sup.Add(original);
+            bool left = false;
+            F("fuel").SetOn(true);
+            Singleton<ChoiceTipModule>.Instance.StartChoiceTip(TextMgr.GetStr(1609), () => { }, () => left = true);
+            F("fuel").SetOn(false);
+            Check("no fuel prompt when leaving a machine", left);
             Check("no fuel or water needed", v0 > 0 && held == v0 && minutes == 10f, $"{sup.SupportType}: {v0} -> {held}, empty machine runs {minutes} of 10 min");
         }
 
@@ -668,6 +754,41 @@ internal sealed class DevTest
         host.Menu.Search("gain one level");
         yield return null; yield return null;
         int level = Game.Actor.GetLevel();
+        var backups = BackupFolders();
+        Ui.Menu.BackupOffered.Clear();
+        Click(Named("Level up"));
+        yield return null; yield return null;
+        bool asked = Named("Cancel") != null, covered1 = !Click(Named("Level up"));
+        yield return Shot("backup-prompt");
+        Click(Named("Cancel"));
+        yield return null; yield return null;
+        Check("first write asks, and Cancel changes nothing", asked && covered1 && Named("Cancel") == null && !Ui.Menu.OfferedHere && Game.Actor.GetLevel() == level && BackupFolders().SequenceEqual(backups));
+
+        Click(Named("Level up"));
+        yield return null; yield return null;
+        Click(Named("Back up and continue"));
+        yield return null; yield return null;
+        var added = BackupFolders().Except(backups).ToList();
+        Check("back up and continue does both", added.Count == 1 && HashSaves(added[0]).SequenceEqual(HashSaves(ProjectPath.Archive)) && Game.Actor.GetLevel() == level + 1 && Named("Cancel") == null, added.Count + " backups, level " + level + " -> " + Game.Actor.GetLevel());
+        foreach (string d in added) Directory.Delete(d, true);
+
+        // Another character, for this frame only.
+        var summary = Module<SummaryModule>.Self;
+        var self = summary.curPlayerIdentity;
+        summary.curPlayerIdentity = new PlayerIdentity(Guid.NewGuid(), DateTime.Now);
+        bool other = Ui.Menu.OfferedHere;
+        summary.curPlayerIdentity = self;
+        Check("another character is asked again", !other && Ui.Menu.OfferedHere);
+
+        Ui.Menu.BackupOffered.Clear();
+        level = Game.Actor.GetLevel();
+        Click(Named("Level up"));
+        yield return null; yield return null;
+        Click(Named("Continue without backup"));
+        yield return null; yield return null;
+        Check("continue without makes no backup", Game.Actor.GetLevel() == level + 1 && BackupFolders().SequenceEqual(backups), "level " + level + " -> " + Game.Actor.GetLevel());
+
+        level = Game.Actor.GetLevel();
         Click(Named("Level up"));
         bool armed = Named("Confirm") != null && Game.Actor.GetLevel() == level;
         Click(Named("Confirm"));
@@ -677,11 +798,38 @@ internal sealed class DevTest
 
         Click(Named("Settings"));
         yield return null; yield return null;
-        bool keep = Plugin.KeepSwitches.Value;
+        bool keep = Features.Remembered;
         var keepSwitch = menu.GetComponentsInChildren<Switch>().First();
-        Click(keepSwitch); bool flipped = Plugin.KeepSwitches.Value != keep;
+        Click(keepSwitch); bool flipped = Features.Remembered != keep;
         Click(keepSwitch);
-        Check("settings switch", flipped && Plugin.KeepSwitches.Value == keep);
+        Check("settings switch", flipped && Features.Remembered == keep);
+        var size = menu.GetComponentsInChildren<Slider>().First();
+        var frame = (RectTransform)menu.Find("Window");
+        float scale = Plugin.MenuScale.Value;
+        var area = (RectTransform)size.transform;
+        var drag = new PointerEventData(es) { button = PointerEventData.InputButton.Left };
+        void DragTo(float part)
+        {
+            drag.position = RectTransformUtility.WorldToScreenPoint(null, area.TransformPoint(new Vector3(Mathf.Lerp(area.rect.xMin, area.rect.xMax, part), area.rect.center.y)));
+        }
+        DragTo(0.5f);
+        ExecuteEvents.Execute(size.gameObject, drag, ExecuteEvents.pointerDownHandler);
+        DragTo(0.75f);
+        ExecuteEvents.Execute(size.gameObject, drag, ExecuteEvents.dragHandler);
+        yield return null;
+        float picked = Plugin.MenuScale.Value;
+        bool still = frame.localScale.x == scale && picked > scale;
+        ExecuteEvents.Execute(size.gameObject, drag, ExecuteEvents.pointerUpHandler);
+        Check("menu scale waits for the mouse to let go", still && frame.localScale.x == picked, $"{scale:0.0} -> {picked:0.0}, window {frame.localScale.x:0.0}");
+        Plugin.MenuScale.Value = scale;
+        frame.localScale = Vector3.one * scale;
+        // Opening the folder is left to a hand test: Explorer would take the
+        // front from the game and the key checks would be skipped.
+        Check("settings shows the versions", Regex.IsMatch(Ui.Menu.Versions, @"^Game V\d+(\.\w+)+ \(Epic\), Workbench \d+\.\d+\.\d+, BepInEx 5\.\d+\.\d+\.\d+$")
+            && menu.GetComponentsInChildren<TextMeshProUGUI>().Any(t => t.text == Ui.Menu.Versions) && Named("Open log folder") != null
+            && File.Exists(Path.Combine(Paths.BepInExRootPath, "LogOutput.log")), Ui.Menu.Versions);
+        menu.GetComponentsInChildren<ScrollRect>().First().verticalNormalizedPosition = 0;
+        yield return Shot("settings-bottom");
 
         var box = menu.GetComponentsInChildren<TMP_InputField>().First();
         box.Select(); box.ActivateInputField();
@@ -742,6 +890,7 @@ internal sealed class DevTest
         yield return new WaitForSecondsRealtime(2);
         Check("conversation starts", Module<ConversationManager>.Self.InTalking(who.Id), who.Name);
         yield return Shot("talk-open");
+        yield return Guard(TestTalkPause());
         Module<ConversationManager>.Self.ClearTalkingState();
         UISystemMgr().PopTo(Pathea.UISystemV2.UI.StateType.Gaming);
         yield return new WaitForSecondsRealtime(2);
@@ -772,6 +921,7 @@ internal sealed class DevTest
         host.Menu.Close();
         yield return new WaitForSecondsRealtime(1);
         Check("the clock pauses with the menu open", paused && time.CurrentTime > m0 && time.pauseLock.list.Count == locks);
+        yield return Guard(TestPause());
 
         var a = Game.Actor;
         float had = a.attrData.gatherDamage;
@@ -790,6 +940,7 @@ internal sealed class DevTest
         var fish = AccessTools.Method(typeof(Pathea.SandFishingNs.SandFishingGame), "GetCurFailFactor");
         F("fish").SetOn(true); bool fishOn = Patched(fish); F("fish").SetOn(false);
         Check("dig radius and fishing install and remove", digOn && fishOn && !Patched(digs) && !Patched(fish), "patch state only");
+        yield return Guard(TestFish());
 
         // A table that always gives the same thing, so amounts can be compared.
         var gen = Module<Pathea.GeneratorNs.ItemGeneratorModule>.Self;
@@ -810,6 +961,27 @@ internal sealed class DevTest
         AccessTools.Field(typeof(Host), "lastActor").SetValue(host, null);
         yield return null; yield return null;
         Check("switches go off for a different character", Features.All.All(f => !f.Active));
+
+        var self = Module<SummaryModule>.Self.GetCurPlayerGuid();
+        bool Only() => F("god").On && F("speed").Value == 2f && Features.All.Count(f => f.Active) == 2;
+        F("god").SetOn(true); F("speed").SetValue(2f);
+        Features.Remember(self, true);
+        // Through the same path as a load: the file is read again from disk.
+        AccessTools.Field(typeof(Host), "lastCharacter").SetValue(host, (Guid?)Guid.NewGuid());
+        AccessTools.Field(typeof(Host), "lastActor").SetValue(host, null);
+        Features.AllOff();
+        bool cleared = Features.All.All(f => !f.Active);
+        yield return null; yield return null;
+        Check("remembered switches come back", cleared && Features.Remembered && Only(), string.Join(", ", Features.All.Where(f => f.Active).Select(f => f.Id)));
+        Features.AllOff();
+        Features.Recall(Guid.NewGuid());
+        bool none = !Features.Remembered && Features.All.All(f => !f.Active);
+        Features.Recall(self);
+        Check("another character starts with none and leaves them alone", none && Only());
+        Features.Remember(self, false);
+        Features.AllOff();
+        Features.Recall(self);
+        Check("nothing comes back with the setting off", !File.Exists(Features.MemoryFile(self)) && !Features.Remembered && Features.All.All(f => !f.Active));
         F("god").SetOn(true);
         AccessTools.Field(typeof(Host), "lastActor").SetValue(host, null);
         yield return null; yield return null;
@@ -818,8 +990,158 @@ internal sealed class DevTest
         Check("switches stay on for the same character", kept);
     }
 
+    // Fish in a real pond, loaded the way the game does when the player comes near.
+    private IEnumerator TestFish()
+    {
+        var module = Module<Pathea.SandFishNs.SandFishModule>.Self;
+        var info = module.fishpondInfos.First(p => !module.IsFishpondLoaded(p.id) && p.fishIds.Length > 0);
+        module.LoadFishpond(info.id);
+        Pathea.SandFishNs.Fishpond Pond() => module.loadedFishponds.Where(p => p.id == info.id).Select(p => p.go.GetComponent<Pathea.SandFishNs.SandFishConfig>().fishpond).FirstOrDefault();
+        float t = Time.realtimeSinceStartup;
+        while ((Pond() == null || Pond().Fishes.Count < 2) && Time.realtimeSinceStartup - t < 40f) yield return null;
+        int count = Pond() == null ? 0 : Pond().Fishes.Count;
+        int Fled()
+        {
+            int n = 0;
+            foreach (var f in Pond().Fishes.ToList())
+                for (int i = 0; i < 100; i++)
+                    if (f.TryEscapeByFishNet(f.Position + f.Forward * 0.05f, -f.Forward)) n++;
+            return n;
+        }
+        if (count > 0)
+        {
+            int off = Fled();
+            F("fish").SetOn(true); int on = Fled(); F("fish").SetOn(false);
+            Check("fish do not flee the net", off > 0 && on == 0 && Fled() > 0, $"{count} fish, net thrown {count * 100} times: {off} fled, {on} with the switch");
+        }
+        else Check("fish do not flee the net", false, "no fish appeared in pond " + info.id);
+        module.UnloadFishpond(info.id);
+    }
+
+    private IEnumerator TestPause()
+    {
+        var time = Game.Time;
+        var chosen = Plugin.Pause.Value;
+        float ran = 0, clock = 0;
+        // Game time and clock minutes that pass in one real second.
+        IEnumerator Second()
+        {
+            yield return null; yield return null;
+            float t = Time.time; var c = time.CurrentTime;
+            yield return new WaitForSecondsRealtime(1);
+            ran = Time.time - t; clock = (float)(time.CurrentTime - c).TotalMinutes;
+        }
+        string Seen() => $"{ran:0.00} s of game time, {clock:0.0} min on the clock";
+
+        Plugin.Pause.Value = PauseMode.WholeGame;
+        host.OpenForTest();
+        yield return Second();
+        Check("whole game stops with the menu open", ran == 0 && clock == 0 && Time.timeScale == 0f, Seen());
+
+        var here = Game.PlayerPos;
+        Travel.Go(new Spot { Scene = Game.Scene, Pos = here + Vector3.up * 0.2f, Label = "test", Exact = true });
+        yield return null;
+        bool jumped = Vector3.Distance(Game.PlayerPos, here) > 0.1f;
+        Travel.Back();
+
+        // A load needs time to run, so the pause has to let go by itself.
+        var away = People.List("All", "").First(p => !p.Away && p.Npc.scene != Game.Scene && !Game.IsRuin(p.Npc.scene));
+        var home = Game.Scene;
+        var to = People.Beside(away.Npc);
+        string said = Travel.Go(to);
+        yield return WaitLoaded(to.Scene);
+        Check("travel works from the paused menu", jumped && Game.Scene == to.Scene && Time.timeScale == (host.Menu.Open ? 0f : 1f), $"{said} :: scene {Game.Scene}, menu open {host.Menu.Open}");
+        host.Menu.Close();
+        yield return Second();
+        Check("the game runs on after closing", ran > 0.5f && clock > 0 && Time.timeScale == 1f, Seen());
+        Travel.Back();
+        yield return WaitLoaded(home);
+
+        F("freeze").SetOn(true);
+        host.OpenForTest();
+        yield return null; yield return null;
+        host.Menu.Close();
+        yield return Second();
+        Check("freeze time still holds after the menu closes", ran > 0.5f && clock == 0, Seen());
+        F("freeze").SetOn(false);
+
+        Plugin.Pause.Value = PauseMode.ClockOnly;
+        host.OpenForTest();
+        yield return Second();
+        Check("clock only leaves the game running", ran > 0.5f && clock == 0, Seen());
+        Plugin.Pause.Value = PauseMode.Nothing;
+        yield return Second();
+        Check("nothing paused", ran > 0.5f && clock > 0, Seen());
+        Plugin.Pause.Value = chosen;
+
+        // The menu disappearing without its own closing code, as after an error.
+        Plugin.Pause.Value = PauseMode.WholeGame;
+        yield return null; yield return null;
+        bool held = Time.timeScale == 0f;
+        var menu = host.Menu;
+        AccessTools.Property(typeof(Host), "Menu").SetValue(host, null);
+        yield return Second();
+        Check("a lost menu does not leave the game paused", held && ran > 0.5f, Seen());
+        AccessTools.Property(typeof(Host), "Menu").SetValue(host, menu);
+        menu.Close();
+        Plugin.Pause.Value = chosen;
+    }
+
+    // Text and sound do not follow the game's time, so both are watched here.
+    private IEnumerator TestTalkPause()
+    {
+        var chosen = Plugin.Pause.Value;
+        Plugin.Pause.Value = PauseMode.WholeGame;
+        var typing = UnityEngine.Object.FindObjectsOfType<Pathea.UISystemV2.UI.UITextAutoShow>().First();
+        typing.SetAutoInfo(string.Concat(Enumerable.Repeat("This line is here to be typed out slowly. ", 8)), 0.05f);
+        int letters = 0; uint sound = 0;
+        IEnumerator Second()
+        {
+            yield return new WaitForSecondsRealtime(0.5f);
+            int n = typing.displayCharactorCount; uint b = AkSoundEngine.GetBufferTick();
+            yield return new WaitForSecondsRealtime(1);
+            letters = typing.displayCharactorCount - n; sound = AkSoundEngine.GetBufferTick() - b;
+        }
+        // A suspended engine still lets out a few single buffers (10 ms each)
+        // before it goes silent, so this waits for a whole second without any.
+        bool silent = false; int strays = 0;
+        IEnumerator Quiet()
+        {
+            float t = Time.realtimeSinceStartup, last = t;
+            uint b = AkSoundEngine.GetBufferTick();
+            strays = 0;
+            while (Time.realtimeSinceStartup - last < 1f && Time.realtimeSinceStartup - t < 5f)
+            {
+                yield return null;
+                uint now = AkSoundEngine.GetBufferTick();
+                if (now != b) { strays += (int)(now - b); b = now; last = Time.realtimeSinceStartup; }
+            }
+            silent = Time.realtimeSinceStartup - last >= 1f;
+        }
+        string Seen() => $"{letters} letters, {sound} sound buffers in a second";
+
+        yield return Second();
+        Check("a conversation types and sounds", letters > 5 && sound > 5, Seen());
+        host.OpenForTest();
+        yield return Quiet();
+        yield return Second();
+        Check("conversation and sound stop with the menu open", letters == 0 && silent, $"{letters} letters in a second, {strays} stray buffers first");
+        // What the game does when its window loses and regains focus.
+        AkSoundEngine.WakeupFromSuspend();
+        host.SendMessage("OnApplicationFocus", true);
+        yield return Quiet();
+        Check("sound stays off after switching windows", silent, strays + " stray buffers first");
+        host.Menu.Close();
+        yield return Second();
+        Check("conversation and sound carry on after closing", letters > 5 && sound > 5, Seen());
+        Plugin.Pause.Value = chosen;
+    }
+
     private IEnumerator TestQuests()
     {
+        // The newest save may have no quest that waits for items. This one is
+        // started in memory only.
+        if (!Quests.Running().Any(q => q.Step is MissionTargetGetItem && Quests.Plan(q.Mission).Can)) yield return StartStep(1200321, 1200322, 1);
         var all = Quests.Running();
         Log("Running quests: " + string.Join("; ", all.Select(q => $"{q.Name} [{q.Group}] {q.StepText}, {Quests.Objectives(q.Mission).Count} markers, skip: {(Quests.Plan(q.Mission) is var p && p.Can ? "yes" : p.Why)}")));
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -863,11 +1185,20 @@ internal sealed class DevTest
             Check("skip a bring-items step", bring.Step != step || step.canSubmit, $"{said} :: {bring.StepText}");
         }
 
-        int files = System.IO.Directory.Exists(Quests.BackupFolder) ? System.IO.Directory.GetFiles(Quests.BackupFolder).Length : 0;
-        string backup = Quests.BackUpSave();
-        var copies = new DirectoryInfo(Quests.BackupFolder).GetFiles().OrderBy(f => f.Name).ToList();
+        int files = System.IO.Directory.Exists(SaveBackup.Folder) ? System.IO.Directory.GetFiles(SaveBackup.Folder).Length : 0;
+        string backup = SaveBackup.Newest();
+        var copies = new DirectoryInfo(SaveBackup.Folder).GetFiles().OrderBy(f => f.Name).ToList();
         Check("save backup", copies.Count == files + 1 && copies.Last().Length > 100000, backup);
         copies.Last().Delete();
+
+        var had = BackupFolders();
+        SaveBackup.All(out string copyA);
+        SaveBackup.All(out string copyB);
+        backup = copyA + " / " + copyB;
+        var made = BackupFolders().Except(had).ToList();
+        var saves = HashSaves(ProjectPath.Archive);
+        Check("two full backups hold every save", made.Count == 2 && saves.Count > 0 && made.All(d => HashSaves(d).SequenceEqual(saves)), saves.Count + " saves on disk :: " + backup);
+        foreach (string d in made) System.IO.Directory.Delete(d, true);
 
         // Real quests this save has not reached, started in memory only.
         yield return StartStep(1700160, 1700161, 3);
@@ -1062,8 +1393,10 @@ internal sealed class DevTest
             Check($"teleport to {target.Group}/{target.Name}", d < 22 && !roof, $"{msg} :: {d:0.0} m from icon, y {at.y:0.0} vs {target.Spot.Pos.y:0.0}, roof {roof}");
             yield return Shot("travel-arrived-" + i);
             yield return Guard(TestGather());
+            yield return Guard(TestMove());
             if (i == targets.Count - 1) yield return Guard(TestJump());
         }
+        if (!moved) Check("running really is 2x as fast", false, "no open ground at any of the places");
         for (int i = 1; i < targets.Count; i++) { Travel.Back(); yield return new WaitForSecondsRealtime(1); }
 
         var near = People.List("In this area", "").OrderByDescending(p => p.Distance).First();
@@ -1139,6 +1472,17 @@ internal sealed class DevTest
         host.Menu.Close();
         yield return null; yield return null; yield return null;
         Check("closing returns game input", !(mgr.lastPeekReceiver is InputCapture), "top receiver " + mgr.lastPeekReceiver?.GetType().Name);
+
+        // As during sandfishing, which uses the mouse with a hidden cursor.
+        var mouse = UISystemMgr().UIMouseMgr;
+        mouse.SetMouseOnlyHideView(true);
+        host.OpenForTest();
+        yield return null;
+        bool seen = Cursor.visible;
+        host.Menu.Close();
+        yield return null;
+        Check("cursor shows in the menu where the game hides it", seen && !Cursor.visible && mouse.onlyHideMouseView);
+        mouse.SetMouseOnlyHideView(false);
     }
 
     private IEnumerator Shot(string name)

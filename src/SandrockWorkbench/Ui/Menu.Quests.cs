@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using TMPro;
 using UnityEngine;
@@ -14,7 +16,14 @@ internal sealed partial class Menu
         var body = Page("Quests", "Skip fetches a step's items or fills its count. Conversations and their choices stay yours.");
         var actions = Kit.Row(body, 8, 0, 0, 0, "Actions");
         Kit.Size(actions, h: 36);
-        Kit.Button(actions.transform, "Back up save", () => Try("Back up save", () => Say(Quests.BackUpSave())), Kit.Look.Normal, 36);
+        Kit.Button(actions.transform, "Back up all saves", () => Try("Back up all saves", () => { SaveBackup.All(out string message); Say(message); }), Kit.Look.Normal, 36);
+        Kit.Button(actions.transform, "Back up save", () => Try("Back up save", () => Say(SaveBackup.Newest())), Kit.Look.Normal, 36);
+        Kit.Button(actions.transform, "Open backups folder", () => Try("Open backups folder", () =>
+        {
+            Directory.CreateDirectory(SaveBackup.Folder);
+            Process.Start(SaveBackup.Folder);
+            Say("Opened the backups folder.");
+        }), Kit.Look.Normal, 36);
 
         var quests = Quests.Running();
         if (quests.Count == 0) { GroupTitle(body, "You have no running quests."); return; }

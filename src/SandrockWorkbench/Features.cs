@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
+using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
 
@@ -23,9 +25,6 @@ internal sealed class Feature
     public Func<string> Run;
     public Action Tick;
 
-    private ConfigEntry<bool> savedOn;
-    private ConfigEntry<float> savedValue;
-
     public bool Active => Kind == FeatureKind.Toggle ? On : Kind == FeatureKind.Slider && Value != Default;
 
     public string Shown => Kind == FeatureKind.Slider ? Value.ToString(Step < 1 ? "0.0" : "0") + Unit : "";
@@ -35,7 +34,7 @@ internal sealed class Feature
         if (On == on) return;
         On = on;
         OnToggle?.Invoke(on);
-        if (savedOn != null) savedOn.Value = on;
+        Features.Store(this);
     }
 
     public void SetValue(float v)
@@ -44,27 +43,8 @@ internal sealed class Feature
         if (Value == v) return;
         Value = v;
         OnSlide?.Invoke(v);
-        if (savedValue != null) savedValue.Value = v;
+        Features.Store(this);
     }
-
-    internal void BindConfig(ConfigFile cfg, bool restore)
-    {
-        if (Kind == FeatureKind.Toggle)
-        {
-            savedOn = cfg.Bind("Switches", Id, false, Label);
-            if (restore && savedOn.Value) { On = true; OnToggle?.Invoke(true); }
-            else savedOn.Value = false;
-        }
-        else if (Kind == FeatureKind.Slider)
-        {
-            Value = Default;
-            savedValue = cfg.Bind("Switches", Id, Default, Label);
-            if (restore && savedValue.Value != Default) SetValueRaw(savedValue.Value);
-            else savedValue.Value = Default;
-        }
-    }
-
-    private void SetValueRaw(float v) { Value = v; OnSlide?.Invoke(v); }
 }
 
 // A Harmony patch that is installed only while a switch needs it, so turning
@@ -114,7 +94,6 @@ internal static class Features
         Add(WorldFeatures.Gathering);
         Add(WorldFeatures.Drops);
         Add(WorldFeatures.Fishing);
-        foreach (var f in All) f.BindConfig(Plugin.Cfg, Plugin.KeepSwitches.Value);
         if (Broken.Count > 0) Plugin.Log.LogWarning("Features unavailable on this game build: " + string.Join(", ", Broken));
     }
 
@@ -130,8 +109,52 @@ internal static class Features
         }
     }
 
+    // The switches of the loaded character, while it has "Remember my switches" on.
+    // That choice is the file itself: no file, nothing is remembered.
+    private static ConfigFile memory;
+    internal static string MemoryFolder = Paths.ConfigPath;
+
+    public static bool Remembered => memory != null;
+
+    internal static string MemoryFile(Guid character) => Path.Combine(MemoryFolder, Plugin.Guid + "." + character + ".cfg");
+
+    public static void Remember(Guid character, bool on)
+    {
+        memory = null;
+        if (!on) { File.Delete(MemoryFile(character)); return; }
+        var file = new ConfigFile(MemoryFile(character), false) { SaveOnConfigSet = false };
+        memory = file;
+        foreach (var f in All) Store(f);
+        file.Save();
+        file.SaveOnConfigSet = true;
+    }
+
+    // Puts a character's remembered switches back.
+    public static void Recall(Guid character)
+    {
+        memory = null;
+        if (!File.Exists(MemoryFile(character))) return;
+        var file = new ConfigFile(MemoryFile(character), false) { SaveOnConfigSet = false };
+        foreach (var f in All)
+        {
+            if (f.Kind == FeatureKind.Toggle) f.SetOn(file.Bind("Switches", f.Id, false, f.Label).Value);
+            else if (f.Kind == FeatureKind.Slider) f.SetValue(file.Bind("Switches", f.Id, f.Default, f.Label).Value);
+        }
+        file.SaveOnConfigSet = true;
+        memory = file;
+    }
+
+    internal static void Store(Feature f)
+    {
+        if (memory == null) return;
+        if (f.Kind == FeatureKind.Toggle) memory.Bind("Switches", f.Id, false, f.Label).Value = f.On;
+        else if (f.Kind == FeatureKind.Slider) memory.Bind("Switches", f.Id, f.Default, f.Label).Value = f.Value;
+    }
+
+    // For a change of character: the one that was loaded keeps what it had remembered.
     public static void AllOff()
     {
+        memory = null;
         foreach (var f in All)
         {
             if (f.Kind == FeatureKind.Toggle) f.SetOn(false);

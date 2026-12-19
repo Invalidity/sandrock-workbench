@@ -14,11 +14,11 @@ Made for the Epic version, game V1.4.2.1. Steam is untested.
 | Items | Add any item in the quantity and quality you pick. See how many you own and which storage holds them, and open storage boxes from anywhere (cabinets are listed only) |
 | People | Summon, go to, talk, give a gift, raise favour. Filter by area or romance |
 | Travel | Bus stops, shops, landmarks and your map marker, with a Back list that also returns summoned people |
-| Quests | Running quests, go to the objective, track, skip item and counting steps, back up your newest save |
+| Quests | Running quests, go to the objective, track, skip item and counting steps, back up one save or all of them |
 | Workshop | Instant crafting and cooking, production speed (up to 10×), no fuel or water, one of each ingredient, free assembly, unlock blueprints and recipes |
-| World | Freeze time, skip an hour, gathering damage and drop amounts (up to 5×), dig radius (up to 3×), fish never break free |
+| World | Freeze time, skip an hour, gathering damage and drop amounts (up to 5×), dig radius (up to 3×), fish do not flee the net |
 
-One search box covers all of it. With the menu closed, a small line at the bottom left lists what is switched on.
+One search box covers all of it. The whole game pauses while the menu is open, conversations and sound included. With the menu closed, a small line at the bottom left lists what is switched on.
 
 | People | World |
 |---|---|
@@ -50,8 +50,24 @@ flowchart LR
     A[Switches and sliders] --> B[Turn off: back to normal]
     A --> C[Load another character: all off]
     D[Items you add, and anything marked Writes to save] --> E[Stays once the game saves]
-    F[Back up save] --> G[Copies your newest save file]
+    F[Back up all saves] --> G[Copies every save to a dated folder]
 ```
+
+Before the first change marked "Writes to save", the menu offers to back up all your saves. It asks once per character each time you start the game.
+
+Switches start off after a restart. Turn on "Remember my switches for this character" under Settings to get them back whenever that character loads.
+
+## Restore a backup
+
+Backups are in `BepInEx\SandrockWorkbench-backups\`. Restoring a folder made with "Back up all saves" puts every character back to that time.
+
+1. Close the game and wait until the Epic launcher has finished syncing.
+2. Open `%USERPROFILE%\AppData\LocalLow\Pathea Games\My Time at Sandrock\Epic\` and then the folder with the long name. It holds your `.save` files.
+3. Move all the `.save` files to a new folder somewhere else and keep them for now. Leave `KeyBind.cfg`. Do not skip this: when two files belong to the same slot, the game shows only one of them.
+4. Copy the `.save` files from the backup folder into the folder from step 2.
+5. Start the game. If Epic shows "Cloud sync conflict", choose "Use local saves", even though it marks them as older.
+
+For a single file made with "Back up save", move out only the save it replaces. Then copy the backup in and remove the date and time from the start of its name.
 
 ## Install
 
@@ -86,11 +102,12 @@ All but Esc can be changed under Settings, which refuses keys the game already u
 
 ## Before you use it on a save you care about
 
-- Save the game, then press "Back up save" under Quests. It copies your newest save file to `BepInEx\SandrockWorkbench-backups\`, so progress since that save is not in the copy.
+- Save the game, then press "Back up all saves" under Quests. It copies the save files, so progress since your last save is not in the copy. Old backups are never removed, so delete them yourself when they take up too much space.
 - Back up before skipping quest steps. A skip can still have effects later in the quest line.
 - Raising favour to the maximum also triggers the game's own friendship perks.
 - "One of each ingredient" makes recycling return less while it is on.
-- The clock pauses while the menu is open, but enemies still move.
+- Move speed works on foot, not on a mount.
+- Freeze time also stops your machines and crops.
 
 ## Licence
 

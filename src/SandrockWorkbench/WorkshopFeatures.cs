@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
+using Pathea;
 using Pathea.BluePrintNs;
 using Pathea.CookingNs;
 using Pathea.CreationNs;
@@ -42,7 +43,8 @@ internal static class WorkshopFeatures
         yield return fast;
 
         var fuel = Features.Toggle(S, "Production", "fuel", "Machines need no fuel or water", "Nothing drains, and empty machines run");
-        fuel.OnToggle = on => { drain.Set(on); supply.Set(on); };
+        var prompt = new Patch(AccessTools.Method(typeof(ChoiceTipModule), nameof(ChoiceTipModule.StartChoiceTip), new[] { typeof(string), typeof(Action), typeof(Action), typeof(int), typeof(int) }), prefix: nameof(SkipFuelPrompt), owner: Own);
+        fuel.OnToggle = on => { drain.Set(on); supply.Set(on); prompt.Set(on); };
         yield return fuel;
     }
 
@@ -82,6 +84,15 @@ internal static class WorkshopFeatures
     private static bool SkipDrain(MachineSupport __instance) => __instance.PerMinuteCost <= 0f;
 
     private static void AlwaysSupplied(float minutes, ref float __result) => __result = minutes;
+
+    // "Out of fuel! Add more?" when leaving a machine (1846 is the restoration
+    // machine's). Cancel is the answer that closes the machine's window.
+    private static bool SkipFuelPrompt(string info, Action cancel)
+    {
+        if (info != TextMgr.GetStr(1609) && info != TextMgr.GetStr(1846)) return true;
+        cancel();
+        return false;
+    }
 
     // The getter refills this array from the recipe on every call, so changing
     // it here does not outlive the switch.

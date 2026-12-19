@@ -37,8 +37,11 @@ internal sealed class Host : MonoBehaviour
         else if (Menu == null || !Menu.Open) Hotkeys.Update();
     }
 
+    private void OnApplicationFocus(bool focus) => Pause.FocusChanged();
+
     private void LateUpdate()
     {
+        Pause.Update(Menu != null && Menu.Open);
         if (!Game.InGame || Game.Loading) return;
         if (Game.Actor != lastActor)
         {
@@ -48,8 +51,12 @@ internal sealed class Host : MonoBehaviour
             Travel.BackStack.Clear();
             // Cheats meant for one character must not follow into another's save.
             var character = Module<SummaryModule>.Self.curPlayerIdentity.guid;
-            if (lastCharacter.HasValue && lastCharacter != character) Features.AllOff();
-            lastCharacter = character;
+            if (lastCharacter != character)
+            {
+                if (lastCharacter.HasValue) Features.AllOff();
+                lastCharacter = character;
+                Features.Recall(character);
+            }
         }
         Features.TickAll();
     }
