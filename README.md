@@ -30,13 +30,13 @@ Skip adds the items a step is missing or fills its count. Conversations and thei
 
 ```mermaid
 flowchart TD
-    A[What does the step need?] -->|Items| B[Adds them to your bag]
+    A[What does the step need?] -->|A count| D[Does a full count move the quest on?]
+    A -->|Items| B[Adds them to your bag]
     A -->|A conversation or event| C[Refused: go there instead]
-    A -->|A count| D[Does a full count move the quest on?]
-    D -->|No| E[Refused, with the reason]
     D -->|Yes| F[Does the step also change the world?]
-    F -->|No| G[Skipped]
+    D -->|No| E[Refused, with the reason]
     F -->|Yes| H[Warns, skips on a second click]
+    F -->|No| G[Skipped]
 ```
 
 Of the game's 107 counting steps, 45 can be skipped.
