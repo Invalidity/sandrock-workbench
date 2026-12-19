@@ -94,4 +94,4 @@ All but Esc can be changed under Settings, which refuses keys the game already u
 
 ## Licence
 
-[MIT](LICENSE). It covers this code only, not the game or its files.
+You can use the mod and change it for yourself. Ask me before you re-upload it, publish a modified version or reuse its code: open an [issue](https://github.com/Invalidity/sandrock-workbench/issues) or message me on Nexus Mods. The full terms are in [LICENSE](LICENSE). They cover this code only, not the game or its files.
