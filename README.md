@@ -2,7 +2,9 @@
 
 A single-player mod menu for My Time at Sandrock, built on BepInEx 5. Press Insert in the game to open it.
 
-Built and tested on the Epic version (game V1.4.2.1). The Steam version has not been tested.
+Made for the Epic version, game V1.4.2.1. Steam is untested.
+
+![The Items section: a searchable list of items, with the storage box that holds Copper Bars and a button to add more](docs/items.png)
 
 ## What it does
 
@@ -17,6 +19,40 @@ Built and tested on the Epic version (game V1.4.2.1). The Steam version has not 
 | World | Freeze time, skip an hour, gathering damage and drop amounts (up to 5×), dig radius (up to 3×), fish never break free |
 
 One search box covers all of it. With the menu closed, a small line at the bottom left lists what is switched on.
+
+| People | World |
+|---|---|
+| ![The People section with summon, visit, talk and gift buttons for Pen](docs/people.png) | ![The World section with time and gathering options](docs/world.png) |
+
+## Skipping quest steps
+
+Skip adds the items a step is missing or fills its count. Conversations and their choices stay yours. The menu reads the quest's own scripts first, and refuses when a skip could leave the quest stuck.
+
+```mermaid
+flowchart TD
+    A[Skip step] --> B{What does the step need?}
+    B -->|Items| C[Adds what is missing to your bag]
+    B -->|A conversation or event| D[Refused: go there instead]
+    B -->|A count| E{Do the quest's scripts move on when the count is full?}
+    E -->|No| F[Refused, with the reason]
+    E -->|Yes| G{Does the step also change the world?}
+    G -->|No| H[Skipped]
+    G -->|Yes| I[Warns, and skips on a second click]
+```
+
+Of the game's 107 counting steps, 45 can be skipped.
+
+![The Quests section, with one step asking for a second click before it is skipped](docs/quests.png)
+
+## What stays in your save
+
+```mermaid
+flowchart LR
+    A[Switches and sliders] --> B[Turn off: back to normal]
+    A --> C[Load another character: all off]
+    D[Items you add, and anything marked Writes to save] --> E[Stays once the game saves]
+    F[Back up save] --> G[Copies your newest save file]
+```
 
 ## Build and install
 
@@ -42,30 +78,11 @@ All but Esc can be changed under Settings, which refuses keys the game already u
 
 ## Before you use it on a save you care about
 
-- Switches and sliders undo themselves when turned off. Items you add and anything marked "Writes to save" stay once the game saves.
 - Save the game, then press "Back up save" under Quests. It copies your newest save file to `BepInEx\SandrockWorkbench-backups\`, so progress since that save is not in the copy.
-- Skipping a quest step adds the missing items or fills the count. Of the game's 107 counting steps, 45 can be skipped; the menu refuses the others and says why, because a skip could leave the quest stuck. Steps that also change the world warn first. Only a few skips have been tried in the game, and none has been played on from.
+- Back up before skipping quest steps. A skip can still have effects later in the quest line.
 - Raising favour to the maximum also triggers the game's own friendship perks.
 - "One of each ingredient" makes recycling return less while it is on.
 - The clock pauses while the menu is open, but enemies still move.
-
-## Doremi's Bug Fixes 1.1.0 on Epic
-
-[Doremi's Bug Fixes](https://www.nexusmods.com/mytimeatsandrock/mods/202) 1.1.0 stops all saving on the Epic version, because its save patch refers to a class that only the Steam version has. With both mods installed, Workbench replaces that patch with one that works and leaves the other fixes alone. On Steam, or without that mod, it changes nothing.
-
-## What has been tested
-
-Version 0.3.1 passed all 122 checks of its built-in self-test on the Epic version. The test loads a save and runs the features from code: the menu, switches going on and off, travel, summons, storage, five quest skips, and manual and automatic saves.
-
-Not tested: real fights, digging, fishing, a real crafting machine, the assembly station, quick saves and story saves, and pressing the hotkeys during play.
-
-To run the self-test, set `AutoTestPlayer` under `[Dev]` in `BepInEx\config\invalidity.sandrock.workbench.cfg` to the name of a throwaway character and start the game. It loads that character's newest save, makes and removes a few saves of its own, writes `BepInEx\SandrockWorkbench-test\report.txt` and quits. Clear the setting afterwards.
-
-## Credits
-
-I studied five existing mods to find the right game functions: AI Menu, Sandrock Companion, NPC Call, Anywhere Chest and Item Spawner. No code was copied from them.
-
-My Time at Sandrock belongs to Pathea Games. This project is not affiliated with them.
 
 ## Licence
 
