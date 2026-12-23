@@ -4,6 +4,10 @@ A single-player mod menu for My Time at Sandrock, built on BepInEx 5. Press Inse
 
 Made for the Epic version, game V1.4.2.1. Steam is untested.
 
+![Summoning Pen, adding copper bars, flying a jetpack over Grand Mesa, starting a sandstorm, riding a fast horse and switching the menu's theme](docs/promo.webp)
+
+[Watch it in full quality](https://github.com/Invalidity/sandrock-workbench/releases/download/v1.0.0/sandrock-workbench-1.0.mp4) (1080p, 37 seconds, 15 MB).
+
 ![The Items section: a searchable list of items, with the storage box that holds Copper Bars and a button to add more](docs/items.png)
 
 ## What it does
