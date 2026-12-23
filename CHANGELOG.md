@@ -28,6 +28,8 @@ First full release. It holds everything planned for 0.5 to 0.9, which were not r
 - Added: a warning when you load a save on an untested game version. Settings names other mods that use the same keys or change the same things.
 - Changed: Workshop is gone: its unlocks are in Machines, crops and commissions in World. Movement is a section of its own, and backups moved from Quests to Settings.
 - Added: turn everything off with one button.
+- Changed: places show readable names, such as "Yan's home".
+- Changed: search groups switches by section and no longer finds parts of words in descriptions.
 - Changed: gols, levels, knowledge points, permanent stats, hours, items and favour take any amount: use the slider or type a number.
 - Fixed: with the menu open outdoors, short bits of sound could still come through. The game is now fully silent while it is paused.
 
