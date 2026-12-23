@@ -16,9 +16,10 @@ namespace SandrockWorkbench;
 
 internal static class WorkshopFeatures
 {
-    private const string S = "Workshop";
+    private const string S = "Machines";
 
     private static bool instantCraft, instantCook;
+    internal static bool NoFuel;
     private static float speed = 1f;
 
     private static readonly Type Own = typeof(WorkshopFeatures);
@@ -30,21 +31,21 @@ internal static class WorkshopFeatures
         var supply = new Patch(AccessTools.Method(typeof(MachineSupport), nameof(MachineSupport.GetSupportMinutes)), postfix: nameof(AlwaysSupplied), owner: Own);
         void ApplyWork() => work.Set(instantCraft || instantCook || speed != 1f);
 
-        var craft = Features.Toggle(S, "Production", "icraft", "Instant crafting", "Running machines finish their whole queue. Crops are not affected");
+        var craft = Features.Toggle("Machines", "Production", "icraft", "Instant crafting", "Running machines finish their whole queue. Crops are not affected");
         craft.OnToggle = on => { instantCraft = on; ApplyWork(); };
         yield return craft;
 
-        var cook = Features.Toggle(S, "Production", "icook", "Instant cooking", "Queued dishes finish at once");
+        var cook = Features.Toggle("Machines", "Production", "icook", "Instant cooking", "Queued dishes finish at once");
         cook.OnToggle = on => { instantCook = on; ApplyWork(); };
         yield return cook;
 
-        var fast = Features.Slider(S, "Production", "pspeed", "Production speed", "Every machine and stove. Fuel use per hour stays the same", 1f, 10f, 1f, "×");
+        var fast = Features.Slider("Machines", "Production", "pspeed", "Production speed", "Every machine and stove. Fuel use per hour stays the same", 1f, 10f, 1f, "×");
         fast.OnSlide = v => { speed = v; ApplyWork(); };
         yield return fast;
 
-        var fuel = Features.Toggle(S, "Production", "fuel", "Machines need no fuel or water", "Nothing drains, and empty machines run");
+        var fuel = Features.Toggle("Machines", "Fuel and water", "fuel", "Machines need no fuel or water", "Nothing drains, and empty machines run");
         var prompt = new Patch(AccessTools.Method(typeof(ChoiceTipModule), nameof(ChoiceTipModule.StartChoiceTip), new[] { typeof(string), typeof(Action), typeof(Action), typeof(int), typeof(int) }), prefix: nameof(SkipFuelPrompt), owner: Own);
-        fuel.OnToggle = on => { drain.Set(on); supply.Set(on); prompt.Set(on); };
+        fuel.OnToggle = on => { NoFuel = on; drain.Set(on); supply.Set(on); prompt.Set(on); };
         yield return fuel;
     }
 
@@ -52,11 +53,11 @@ internal static class WorkshopFeatures
     {
         var materials = new Patch(AccessTools.PropertyGetter(typeof(SyntheticConfig), nameof(SyntheticConfig.Materials)), postfix: nameof(OneOfEach), owner: Own);
 
-        var one = Features.Toggle(S, "Materials", "minmat", "One of each ingredient", "Machines and hand crafting, not the factory. Recycling returns less while on");
+        var one = Features.Toggle("Machines", "Materials", "minmat", "One of each ingredient", "Machines and hand crafting, not the factory. Recycling returns less while on");
         one.OnToggle = materials.Set;
         yield return one;
 
-        var free = Features.Toggle(S, "Materials", "asm", "Free assembly", "The assembly station places parts without taking them from you");
+        var free = Features.Toggle("Machines", "Materials", "asm", "Free assembly", "The assembly station places parts without taking them from you");
         free.OnToggle = on => CreationBuilder.isFreeAssembly = on;
         yield return free;
     }

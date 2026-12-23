@@ -24,7 +24,7 @@ internal sealed partial class Menu : MonoBehaviour
     private static ConfigEntry<KeyCode> capturing;
     private static int capturedFrame = -1;
 
-    private static readonly string[] Sections = { "Player", "Items", "People", "Travel", "Quests", "Workshop", "World", "Settings" };
+    internal static readonly string[] Sections = { "Player", "Movement", "Items", "People", "Travel", "Quests", "Machines", "World", "Settings" };
     private const float W = 1120, H = 660, Top = 56, Bottom = 36, RailW = 184, DetailW = 340;
 
     public bool Open { get; private set; }
@@ -91,6 +91,13 @@ internal sealed partial class Menu : MonoBehaviour
         gameObject.SetActive(false);
     }
 
+    private void ShowOpacity()
+    {
+        var c = Theme.Panel;
+        c.a = Plugin.MenuOpacity.Value;
+        window.GetComponent<Image>().color = c;
+    }
+
     private void ShowPause() => pausedNote.text =
         !Game.InGame || Plugin.Pause.Value == PauseMode.Nothing ? "Game input paused"
         : Plugin.Pause.Value == PauseMode.WholeGame ? "Game paused"
@@ -100,7 +107,7 @@ internal sealed partial class Menu : MonoBehaviour
 
     public void Say(string text) { if (status) status.text = text; }
 
-    public void ShowSection(string s) { section = s; query = ""; search.SetTextWithoutNotify(""); Rebuild(); }
+    public void ShowSection(string s) { restoring = null; section = s; query = ""; search.SetTextWithoutNotify(""); Rebuild(); }
 
     public void Search(string q) { search.text = q; }
 
@@ -149,6 +156,7 @@ internal sealed partial class Menu : MonoBehaviour
         var ol = win.gameObject.AddComponent<Outline>();
         ol.effectColor = Theme.Line; ol.effectDistance = new Vector2(1, -1);
         window = win.rectTransform;
+        ShowOpacity();
         window.sizeDelta = new Vector2(W, H);
 
         var top = Kit.Row(window, 16, 16, 16, 10, "TopBar");
@@ -215,11 +223,12 @@ internal sealed partial class Menu : MonoBehaviour
         switch (section)
         {
             case "Player": BuildFeatures("Player"); break;
+            case "Movement": BuildFeatures("Movement"); break;
             case "Items": BuildItems(); break;
             case "People": BuildPeople(); break;
             case "Travel": BuildTravel(); break;
             case "Quests": BuildQuests(); break;
-            case "Workshop": BuildFeatures("Workshop"); break;
+            case "Machines": BuildFeatures("Machines"); break;
             case "World": BuildFeatures("World"); break;
             case "Settings": BuildSettings(); break;
         }
@@ -227,7 +236,7 @@ internal sealed partial class Menu : MonoBehaviour
 
     private static string SectionHint(string s) => s switch
     {
-        "Player" or "Workshop" or "World" => "Switches apply at once. Turn one off to return to normal.",
+        "Player" or "Movement" or "Machines" or "World" => "Switches apply at once. Turn one off to return to normal.",
         "Quests" => "Go visits the quest's markers one after the other.",
         "Travel" => Travel.BackStack.Count == 0 ? "Pick a place to go there." : "Back returns you to " + Travel.BackStack[Travel.BackStack.Count - 1].Label + ".",
         _ => "Changes are saved at once."
@@ -284,11 +293,17 @@ internal sealed partial class Menu : MonoBehaviour
         foreach (var g in Features.All.Where(f => f.Section == sec).GroupBy(f => f.Group))
         {
             GroupTitle(body, g.Key);
-            var box = Kit.Column(body, 0, 0, "Group");
-            var boxImg = box.gameObject.AddComponent<Image>();
-            boxImg.sprite = Kit.Rounded; boxImg.type = Image.Type.Sliced; boxImg.color = Theme.Surface;
-            foreach (var f in g) FeatureRow(box.transform, f);
+            FeatureBox(body, g);
         }
+        if (sec == "Player") { GroupTitle(body, "Backpack and storage slots"); FeatureBox(body, Storages.SlotActions()); }
+    }
+
+    private void FeatureBox(Transform parent, IEnumerable<Feature> features)
+    {
+        var box = Kit.Column(parent, 0, 0, "Group");
+        var boxImg = box.gameObject.AddComponent<Image>();
+        boxImg.sprite = Kit.Rounded; boxImg.type = Image.Type.Sliced; boxImg.color = Theme.Surface;
+        foreach (var f in features) FeatureRow(box.transform, f);
     }
 
     private void FeatureRow(Transform parent, Feature f)
@@ -297,13 +312,14 @@ internal sealed partial class Menu : MonoBehaviour
         Kit.Size(row, h: 58);
         var text = Kit.Column(row.transform, 0, 0, "Text");
         Kit.Size(text, flexW: 1);
-        var label = Kit.Label(text.transform, f.Label + (f.WritesSave ? "  <size=11><color=#f0a25e>Writes to save</color></size>" : ""), 14);
+        var label = Kit.Label(text.transform, f.Label + (f.WritesSave ? "  <size=11>" + Theme.Tag(Theme.Warn) + "Writes to save</color></size>" : ""), 14);
         label.textWrappingMode = TextWrappingModes.NoWrap;
         Kit.Size(label, h: 22);
         var hint = Kit.Label(text.transform, f.Hint, 12, Theme.Dim);
         hint.textWrappingMode = TextWrappingModes.NoWrap;
         Kit.Size(hint, h: 18);
 
+        if (f.Kind == FeatureKind.Toggle || f.Kind == FeatureKind.Slider) PinButton(row.transform, f);
         switch (f.Kind)
         {
             case FeatureKind.Toggle:
@@ -317,13 +333,44 @@ internal sealed partial class Menu : MonoBehaviour
                 Kit.Size(shown, 52, 26);
                 break;
             case FeatureKind.Action:
-                ActionButton(row.transform, f);
+                Action calm = null;
+                if (f.Stops != null) AmountControl(row.transform, f.Stops, f.Amount, n => { f.Amount = n; calm(); });
+                calm = ActionButton(row.transform, f, () => hint.text = f.Hint);
+                break;
+            case FeatureKind.Choice:
+                int now = f.Current();
+                for (int i = 0; i < f.Options.Length; i++)
+                {
+                    int n = i;
+                    Kit.Button(row.transform, f.Options[i], () => Try(f.Label, () => BeforeWrite(f.Label, () => { string said = f.Pick(n); Rebuild(); Say(said); })),
+                        i == now ? Kit.Look.ChipOn : Kit.Look.Chip, 32);
+                }
                 break;
         }
     }
 
+    private void PinButton(Transform parent, Feature f)
+    {
+        Button b = null;
+        b = Kit.Button(parent, "Pinned", () =>
+        {
+            Say(Features.TogglePin(f));
+            Look();
+        }, Kit.Look.Chip, 26, 12);
+        Look();
+
+        void Look()
+        {
+            bool on = Features.Pinned.Contains(f);
+            var label = b.GetComponentInChildren<TextMeshProUGUI>();
+            label.text = on ? "Pinned" : "Pin";
+            Kit.Style(b.GetComponent<Hover>(), label, on ? Kit.Look.ChipOn : Kit.Look.Chip);
+        }
+    }
+
     // Actions that cannot be undone need a second click on the same button.
-    private void ActionButton(Transform parent, Feature f)
+    // Gives back what takes away a waiting "Confirm", for when the amount changes.
+    private Action ActionButton(Transform parent, Feature f, Action done)
     {
         Button b = null;
         bool armed = false;
@@ -344,10 +391,40 @@ internal sealed partial class Menu : MonoBehaviour
                 return;
             }
             if (armed) Arm(false);
-            if (f.WritesSave) BeforeWrite(f.Label, () => Say(RunAction(f)));
+            if (f.WritesSave) BeforeWrite(f.Label, () => { Say(RunAction(f)); done(); });
             else Say(RunAction(f));
         }, Kit.Look.Normal, 32);
         if (f.Confirm) Kit.Size(b, 90);
+        return () => { if (armed) Arm(false); };
+    }
+
+    // A slider for the usual amounts and a box to type an exact one.
+    private static void AmountControl(Transform row, int[] stops, int start, Action<int> changed, bool slides = true)
+    {
+        int Nearest(int n) => Array.IndexOf(stops, stops.OrderBy(s => Math.Abs(s - n)).First());
+        TMP_InputField box = null;
+        int typed = start;
+        var slider = Kit.Slider(row, 0, stops.Length - 1, Nearest(start), v =>
+        {
+            typed = stops[(int)v];
+            box.SetTextWithoutNotify(typed.ToString("N0"));
+            changed(typed);
+        });
+        slider.wholeNumbers = true;
+        Kit.Size(slider, 130, 26);
+        slider.gameObject.SetActive(slides);
+        box = Kit.Input(row, "", text =>
+        {
+            string digits = new string(text.Where(char.IsDigit).ToArray());
+            int most = stops[stops.Length - 1];
+            typed = Math.Max(1, digits.Length > 9 ? most : Math.Min(most, digits.Length == 0 ? 1 : int.Parse(digits)));
+            slider.SetValueWithoutNotify(Nearest(typed));
+            changed(typed);
+        }, 32);
+        Kit.Size(box, 92, flexW: 0);
+        box.SetTextWithoutNotify(start.ToString("N0"));
+        // Shows what was made of it, such as the most that is allowed.
+        box.onEndEdit.AddListener(_ => box.SetTextWithoutNotify(typed.ToString("N0")));
     }
 
     private static string RunAction(Feature f)
@@ -497,20 +574,26 @@ internal sealed partial class Menu : MonoBehaviour
         Kit.Size(sr, flexH: 1);
         HoldingRow(places, "Bag", Game.BagCount(e.Id), null);
         foreach (var (storage, count) in Storages.Holding(e.Id))
-            HoldingRow(places, storage.Name + "  <color=#9ba2ac><size=11>" + storage.Where + "</size></color>", count, storage);
+            HoldingRow(places, storage.Name + "  " + Theme.Tag(Theme.Dim) + "<size=11>" + storage.Where + "</size></color>", count, storage);
+        GroupTitle(places, "Where to get more");
+        var sources = ItemSources.For(e.Id);
+        if (sources.Count == 0) sources.Add("The game does not say where this comes from.");
+        foreach (string line in sources) Kit.Label(places, line, 13).overflowMode = TextOverflowModes.Overflow;
 
-        GroupTitle(col.transform, "Quantity");
+        GroupTitle(col.transform, "Quantity  " + Theme.Tag(Theme.Warn) + "Writes to save</color>");
         var qRow = Kit.Row(col.transform, 4, 0, 0, 0, "Qty");
         Kit.Size(qRow, h: 32);
         // Things that do not stack would arrive as hundreds of separate drops.
-        var amounts = new[] { 1, 10, 99, 999 }.Where(n => n == 1 || n <= e.Stack * 20).ToArray();
-        if (!amounts.Contains(qty)) qty = amounts[amounts.Length - 1];
-        foreach (int q in amounts)
+        var amounts = new[] { 1, 5, 10, 25, 50, 99, 250, 500, 999 }.Where(n => n == 1 || n <= e.Stack * 20).ToArray();
+        qty = Math.Min(qty, amounts[amounts.Length - 1]);
+        TextMeshProUGUI addText = null;
+        AmountControl(qRow.transform, amounts, qty, n =>
         {
-            int v = q;
-            var b = Kit.Button(qRow.transform, q.ToString(), () => { qty = v; questConfirmId = -1; Kit.Clear(detail); BuildItemDetail(); }, qty == q ? Kit.Look.ChipOn : Kit.Look.Chip, 32);
-            Kit.Size(b, flexW: 1);
-        }
+            qty = n;
+            questConfirmId = -1;
+            Kit.Style(addText.GetComponentInParent<Hover>(), addText, Kit.Look.Primary);
+            addText.text = "Add " + qty + " to bag";
+        });
 
         if (e.Grades.Length > 1)
         {
@@ -528,6 +611,7 @@ internal sealed partial class Menu : MonoBehaviour
         bool confirming = questConfirmId == e.Id;
         var add = Kit.Button(col.transform, confirming ? "Confirm: add quest item" : "Add " + qty + " to bag", AddSelected, confirming ? Kit.Look.Danger : Kit.Look.Primary, 40, 14);
         Kit.Size(add, h: 40);
+        addText = add.GetComponentInChildren<TextMeshProUGUI>();
     }
 
     private void HoldingRow(Transform parent, string name, int count, StorageEntry storage)
@@ -538,10 +622,10 @@ internal sealed partial class Menu : MonoBehaviour
         label.textWrappingMode = TextWrappingModes.NoWrap;
         Kit.Size(label, h: 28, flexW: 1);
         Kit.Label(row.transform, count.ToString("N0"), 13);
-        if (storage?.Unit != null) Kit.Button(row.transform, "Open", () => OpenStorage(storage), Kit.Look.Normal, 28, 12);
+        if (storage != null) Kit.Button(row.transform, "Open", () => OpenStorage(storage), Kit.Look.Normal, 28, 12);
     }
 
-    private void OpenStorage(StorageEntry s) => OpenWith(null, s.Unit.OpenStorage);
+    private void OpenStorage(StorageEntry s) => OpenWith(Storages.CannotOpen(s), () => Storages.Open(s));
 
     private void AddSelected()
     {
@@ -612,15 +696,16 @@ internal sealed partial class Menu : MonoBehaviour
         var row = bg.gameObject.AddComponent<HorizontalLayoutGroup>();
         row.padding = new RectOffset(12, 6, 6, 6); row.spacing = 8;
         row.childAlignment = TextAnchor.MiddleLeft; row.childControlWidth = row.childControlHeight = true; row.childForceExpandWidth = false;
-        var name = Kit.Label(bg.transform, p.Name + (p.Spot.Scene != Game.Scene ? "  <color=#9ba2ac><size=12>" + p.Spot.Scene + "</size></color>" : ""), 14);
+        var name = Kit.Label(bg.transform, p.Name + (p.Spot.Scene != Game.Scene ? "  " + Theme.Tag(Theme.Dim) + "<size=12>" + Game.AreaName(p.Spot.Scene) + "</size></color>" : ""), 14);
         name.textWrappingMode = TextWrappingModes.NoWrap;
         Kit.Size(name, flexW: 1);
-        Kit.Button(bg.transform, "Go", () => { Say(Travel.Go(p.Spot)); Rebuild(); }, Kit.Look.Ghost, 32);
+        Kit.Button(bg.transform, "Go", () => { Say(Travel.Go(p.Spot)); Rebuild(); }, Kit.Look.Normal, 32);
     }
 
 
     private void BuildSettings()
     {
+        if (restoring != null) { BuildRestore(); return; }
         var body = Page("Settings", null);
         GroupTitle(body, "Interface");
         var box = Kit.Column(body, 0, 0, "Group");
@@ -640,6 +725,30 @@ internal sealed partial class Menu : MonoBehaviour
             slider.gameObject.AddComponent<Released>().Run = () => window.localScale = Vector3.one * Plugin.MenuScale.Value;
             shown.transform.SetAsLastSibling();
             Kit.Size(shown, 52, 26);
+        });
+        SettingRow(box.transform, "Background opacity", "Lower it to see the game behind the window", r =>
+        {
+            string Text() => Mathf.RoundToInt(Plugin.MenuOpacity.Value * 100) + "%";
+            var shown = Kit.Label(r, Text(), 14);
+            Kit.Slider(r, 0.5f, 1f, Plugin.MenuOpacity.Value, v =>
+            {
+                Plugin.MenuOpacity.Value = Mathf.Round(v * 20) / 20f;
+                shown.text = Text();
+                ShowOpacity();
+            });
+            shown.transform.SetAsLastSibling();
+            Kit.Size(shown, 52, 26);
+        });
+        SettingRow(box.transform, "Theme", "Colours of this window and the quick bar", r =>
+        {
+            void Choice(ThemeName name, string text) => Kit.Button(r, text, () =>
+            {
+                Plugin.MenuTheme.Value = name;
+                Theme.Use(name);
+                Host.Self.Restyle();
+            }, Plugin.MenuTheme.Value == name ? Kit.Look.ChipOn : Kit.Look.Chip, 32);
+            Choice(ThemeName.Neutral, "Neutral dark");
+            Choice(ThemeName.Workshop, "Warm workshop");
         });
         SettingRow(box.transform, "Remember my switches for this character", "They come back when this character loads, also after a restart. Other characters start with everything off", r =>
         {
@@ -665,6 +774,30 @@ internal sealed partial class Menu : MonoBehaviour
         });
         SettingRow(box.transform, "Quick bar", "With the menu closed, lists what is switched on", r =>
             Kit.Switch(r, Plugin.ShowQuickBar.Value, on => { Plugin.ShowQuickBar.Value = on; Say(on ? "Quick bar on." : "Quick bar off."); }));
+        SettingRow(box.transform, "Turn everything off", "Every switch and slider back to normal. What is in your save stays", r => Kit.Button(r, "Turn off", () =>
+        {
+            int count = Features.All.Count(f => f.Active);
+            Features.Reset();
+            Say(count == 0 ? "Everything was off already." : count == 1 ? "1 switch turned off." : count + " switches and sliders turned off.");
+        }, Kit.Look.Normal, 32));
+
+        GroupTitle(body, "Save backups");
+        var saves = Kit.Column(body, 0, 0, "Saves");
+        var savesImg = saves.gameObject.AddComponent<Image>();
+        savesImg.sprite = Kit.Rounded; savesImg.type = Image.Type.Sliced; savesImg.color = Theme.Surface;
+        SettingRow(saves.transform, "Back up all saves", "Every save of every character, as last saved", r =>
+            Kit.Button(r, "Back up", () => Try("Back up all saves", () => { SaveBackup.All(out string message); Say(message); }), Kit.Look.Normal, 32));
+        SettingRow(saves.transform, "Back up your newest save", "Only this character's last save", r =>
+            Kit.Button(r, "Back up", () => Try("Back up your newest save", () => Say(SaveBackup.Newest())), Kit.Look.Normal, 32));
+        SettingRow(saves.transform, "Restore a backup", "Copies a save to an empty slot and replaces nothing", r =>
+            Kit.Button(r, "Show backups", () => { restoring = ""; Rebuild(); }, Kit.Look.Normal, 32));
+        SettingRow(saves.transform, "Backups folder", "Old backups are never removed. Delete them there when they take too much space", r =>
+            Kit.Button(r, "Open folder", () => Try("Open folder", () =>
+            {
+                System.IO.Directory.CreateDirectory(SaveBackup.Folder);
+                Process.Start(SaveBackup.Folder);
+                Say("Opened the backups folder.");
+            }), Kit.Look.Normal, 32));
 
         GroupTitle(body, "Keys");
         var keys = Kit.Column(body, 0, 0, "Keys");
@@ -673,6 +806,7 @@ internal sealed partial class Menu : MonoBehaviour
         KeyRow(keys.transform, "Open menu", "Click, then press a key. Esc cancels", Plugin.MenuKey);
         KeyRow(keys.transform, "Back", "During play: undo the last jump or summon. Delete clears the key", Plugin.BackKey);
         KeyRow(keys.transform, "Go to map marker", "During play. Delete clears the key", Plugin.MarkerKey);
+        KeyRow(keys.transform, "Pinned switches", "During play: shows what you pinned, then 1 to 9 change it. Delete clears the key", Plugin.PinsKey);
 
         GroupTitle(body, "Bug reports");
         var report = Kit.Column(body, 0, 0, "Report");
@@ -687,6 +821,15 @@ internal sealed partial class Menu : MonoBehaviour
             : "Left out on this game build: " + string.Join(", ", Features.Broken) + ". See BepInEx\\LogOutput.log.";
         var c = Kit.Label(body, check, 13, Features.Broken.Count == 0 ? Theme.Dim : Theme.Warn);
         Kit.Size(c, h: 22);
+        if (!Compatibility.TestedVersion)
+            Kit.Size(Kit.Label(body, "Workbench was tested on game version " + Compatibility.TestedGame + ". This is " + Pathea.Version.GetDetailString() + ", so back up your saves before you use it.", 13, Theme.Warn), h: 22);
+
+        GroupTitle(body, "Other mods");
+        var notes = Compatibility.Shared().Select(s => "Changed by another mod too: " + s + ". Both work at once. Turn one off if something acts oddly.").ToList();
+        foreach (var key in new[] { Plugin.MenuKey, Plugin.BackKey, Plugin.MarkerKey, Plugin.PinsKey })
+            if (key.Value != KeyCode.None && Compatibility.KeyUser(key.Value) is string user) notes.Add(Hotkeys.Show(key.Value) + " is also " + user + ". Change one of them.");
+        if (notes.Count == 0) notes.Add("No shared keys or game methods found with the other mods you have installed.");
+        foreach (string note in notes) Kit.Size(Kit.Label(body, note, 13, Theme.Dim), h: 22);
     }
 
     // The game's GetInfo would name the store too, but it adds the player's account ID.
@@ -719,11 +862,11 @@ internal sealed partial class Menu : MonoBehaviour
         var body = Page("Results for \"" + query + "\"", null);
         int total = 0;
 
-        var feats = Features.All.Where(f => Text.Matches(f.Label, query) || Text.Matches(f.Hint, query)).Take(6).ToList();
-        if (feats.Count > 0)
+        var feats = Features.All.Where(f => Text.Matches(f.Label, query) || Text.HasWord(f.Hint, query)).OrderBy(f => Text.Matches(f.Label, query) ? 0 : 1).Take(8).ToList();
+        foreach (var g in feats.GroupBy(f => f.Section + " › " + f.Group))
         {
-            GroupTitle(body, "Switches");
-            foreach (var f in feats) { FeatureRow(Wrap(body), f); total++; }
+            GroupTitle(body, g.Key);
+            foreach (var f in g) { FeatureRow(Wrap(body), f); total++; }
         }
 
         if (Game.InGame)
@@ -748,11 +891,14 @@ internal sealed partial class Menu : MonoBehaviour
                 foreach (var e in items)
                 {
                     var it = e;
-                    ResultRow(body, e.Name, e.Category + " · " + e.Id, ("Add 10", () =>
+                    void Show() { section = "Items"; itemFilter = it.Name; selectedItem = it; query = ""; search.SetTextWithoutNotify(""); Rebuild(); }
+                    // Quest items ask twice, which the item's own page does.
+                    if (e.Quest) ResultRow(body, e.Name, e.Category + " · " + e.Id, ("Open", Show), default);
+                    else ResultRow(body, e.Name, e.Category + " · " + e.Id, ("Add 10", () =>
                     {
                         try { Game.GiveItem(it.Id, 10, it.Grades[0]); Say("Added 10 " + it.Name + " to your bag."); }
                         catch (Exception ex) { Plugin.Log.LogError(ex); Say("Could not add " + it.Name + ": " + ex.Message); }
-                    }), ("Open", () => { section = "Items"; itemFilter = it.Name; selectedItem = it; query = ""; search.SetTextWithoutNotify(""); Rebuild(); }));
+                    }), ("Open", Show));
                     total++;
                 }
             }
@@ -769,7 +915,7 @@ internal sealed partial class Menu : MonoBehaviour
                 }
             }
 
-            var storages = Storages.All().Where(s => s.Unit != null && Text.Matches(s.Name, query)).Take(6).ToList();
+            var storages = Storages.All().Where(s => Text.Matches(s.Name, query)).Take(6).ToList();
             if (storages.Count > 0)
             {
                 GroupTitle(body, "Storage");
@@ -795,7 +941,7 @@ internal sealed partial class Menu : MonoBehaviour
         }
 
         if (total == 0) GroupTitle(body, Game.InGame ? "Nothing matches. Try an item, a person, a place or a switch name." : "Nothing matches. Items, people and places appear once a save is loaded.");
-        Say(total + " results");
+        Say(total == 1 ? "1 result" : total + " results");
     }
 
     private static Transform Wrap(Transform parent)
@@ -813,7 +959,7 @@ internal sealed partial class Menu : MonoBehaviour
         var row = bg.gameObject.AddComponent<HorizontalLayoutGroup>();
         row.padding = new RectOffset(12, 6, 6, 6); row.spacing = 8;
         row.childAlignment = TextAnchor.MiddleLeft; row.childControlWidth = row.childControlHeight = true; row.childForceExpandWidth = false;
-        var t = Kit.Label(bg.transform, label + "  <color=#9ba2ac><size=12>" + where + "</size></color>", 14);
+        var t = Kit.Label(bg.transform, label + "  " + Theme.Tag(Theme.Dim) + "<size=12>" + where + "</size></color>", 14);
         t.textWrappingMode = TextWrappingModes.NoWrap;
         Kit.Size(t, flexW: 1);
         if (b.Item1 != null) Kit.Button(bg.transform, b.Item1, () => b.Item2(), Kit.Look.Ghost, 32);

@@ -15,7 +15,10 @@ internal static class Hotkeys
 {
     public static void Update()
     {
-        if (Pressed(Plugin.BackKey)) Run(Travel.Back);
+        var bar = Host.Self.QuickBar;
+        if (bar.Choosing) { bar.Keys(); return; }
+        if (Pressed(Plugin.PinsKey)) { if (Game.Blocked == null) bar.Choose(); }
+        else if (Pressed(Plugin.BackKey)) Run(Travel.Back);
         else if (Pressed(Plugin.MarkerKey)) Run(Travel.ToMapMarker);
     }
 
@@ -39,7 +42,7 @@ internal static class Hotkeys
     // What already uses this key, in the game's current bindings or here.
     public static string UsedBy(KeyCode key, ConfigEntry<KeyCode> except)
     {
-        foreach (var (entry, name) in new[] { (Plugin.MenuKey, "Open menu"), (Plugin.BackKey, "Back"), (Plugin.MarkerKey, "Go to map marker") })
+        foreach (var (entry, name) in new[] { (Plugin.MenuKey, "Open menu"), (Plugin.BackKey, "Back"), (Plugin.MarkerKey, "Go to map marker"), (Plugin.PinsKey, "Pinned switches") })
             if (entry != except && entry.Value == key) return "Workbench's " + name;
 
         string wanted = key.ToString().Replace("Alpha", "Key").Replace("Keypad", "Pad");
@@ -52,6 +55,6 @@ internal static class Hotkeys
                     if (b.Control.IncludeCount > 0 && string.Equals(b.Control.GetInclude(0).ToString(), wanted, StringComparison.OrdinalIgnoreCase))
                         return "the game's " + System.Text.RegularExpressions.Regex.Replace(action.ToString(), "(?<=[a-z])(?=[A-Z0-9])", " ");
             }
-        return null;
+        return Compatibility.KeyUser(key);
     }
 }

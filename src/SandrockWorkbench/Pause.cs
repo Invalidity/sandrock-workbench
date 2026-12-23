@@ -13,7 +13,7 @@ internal static class Pause
 {
     private static readonly Locker Clock = new Locker();
     private static readonly object Key = new object();
-    private static bool clockHeld, gameHeld, soundHeld;
+    private static bool clockHeld, gameHeld, soundHeld, muted;
 
     public static void Register()
     {
@@ -46,6 +46,13 @@ internal static class Pause
             var pause = UISystemMgr.Instance.UIPauseMgr;
             if (holdGame) pause.AddGamePause(Key); else pause.RemoveGamePause(Key);
             gameHeld = holdGame;
+        }
+        // A suspended engine still plays a 10 ms piece whenever something in the
+        // world posts a sound, which outdoors is many times a second.
+        if (holdGame != muted)
+        {
+            AkSoundEngine.SetOutputVolume(0, holdGame ? 0f : 1f);
+            muted = holdGame;
         }
         // The game's pause leaves music and voices playing.
         if (holdGame != soundHeld)

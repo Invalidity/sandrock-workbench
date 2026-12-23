@@ -27,13 +27,22 @@ internal sealed class Person
     public bool Romance => Npc.protoData.canLove;
     public bool Here => Npc.scene == Game.Scene;
     public bool Away => Npc.scene == AdditiveScene.Faraway;
-    public string Where => Here ? Mathf.RoundToInt(Distance) + " m away" : Away ? "Out of town" : Npc.scene.ToString();
+    public string Where => Here ? Mathf.RoundToInt(Distance) + " m away" : Away ? "Out of town" : Game.AreaName(Npc.scene);
+    public string Birthday => Module<GlobalModule>.Self.GlobalMisc.GetMonthDayStr(Npc.Birthday.Month, Npc.Birthday.Day);
+    public int DaysToBirthday
+    {
+        get
+        {
+            int year = GameDateStandard.Instance.DayPerYear;
+            return (Npc.Birthday.DayOfYear - Game.Time.CurrentTime.DayOfYear + year) % year;
+        }
+    }
     public float Distance => Vector3.Distance(Npc.actor.GamePos, Game.PlayerPos);
 }
 
 internal static class People
 {
-    public static readonly string[] Filters = { "All", "In this area", "Can romance" };
+    public static readonly string[] Filters = { "All", "In this area", "Can romance", "Birthdays" };
     private const float TalkRange = 10f;
 
     public static List<Person> List(string filter, string query)
@@ -46,9 +55,9 @@ internal static class People
             if (string.IsNullOrEmpty(n.NpcName)) return;
             list.Add(new Person { Npc = n, Id = n.id, Name = n.NpcName });
         });
-        return list.Where(p => filter == "In this area" ? p.Here : filter != "Can romance" || p.Romance)
-            .Where(p => query.Length == 0 || Text.Matches(p.Name, query))
-            .OrderByDescending(p => p.Favor).ThenBy(p => p.Name).ToList();
+        var shown = list.Where(p => filter == "In this area" ? p.Here : filter == "Birthdays" ? p.Npc.HasBirthday() : filter != "Can romance" || p.Romance)
+            .Where(p => query.Length == 0 || Text.Matches(p.Name, query));
+        return (filter == "Birthdays" ? shown.OrderBy(p => p.DaysToBirthday) : shown.OrderByDescending(p => p.Favor)).ThenBy(p => p.Name).ToList();
     }
 
     public static string Summon(Person p)
@@ -158,6 +167,20 @@ internal static class People
         return p.Favor == before
             ? p.Name + "'s favour did not change. It is at its limit or the story has locked it."
             : p.Name + ": favour " + before + " to " + p.Favor + " (" + p.Tier + ").";
+    }
+
+    // The next level up or down in the current kind of relationship. Perks follow
+    // the level both ways; what the story already gave out stays.
+    public static string StepLevel(Person p, int step)
+    {
+        var social = Module<SocialModule>.Self;
+        if (!social.CanAddFavor(p.Id)) return "The story has locked " + p.Name + "'s favour.";
+        var type = social.GetSocialType(p.Id);
+        int to = SocialDataBase.GetLevelIndex(social.GetSocialLevel(p.Id)) + step;
+        if (to < 0 || to >= SocialDataBase.GetTypeLevelCount(type)) return p.Name + " is already at the " + (step < 0 ? "lowest" : "highest") + " level of this relationship.";
+        int before = p.Favor;
+        social.SetSocialLevel(p.Id, SocialDataBase.GetTypelevel(type, to), 0f);
+        return p.Name + ": favour " + before + " to " + p.Favor + " (" + p.Tier + ").";
     }
 
     // The top of the current kind of relationship. Moving from friend to

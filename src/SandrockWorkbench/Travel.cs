@@ -53,6 +53,7 @@ internal static class Travel
             if (m == null || !Groups.TryGetValue(m.GetMapIcon(), out string group)) continue;
             string name = NameOf(m);
             if (string.IsNullOrEmpty(name)) continue;
+            name = System.Text.RegularExpressions.Regex.Replace(name, @"(?<=\S)\(", " (");
             var scene = m.GetAdditiveScene();
             if (!seen.Add(group + "|" + name + "|" + scene)) continue;
             list.Add(new Place { Name = name, Group = group, Spot = new Spot { Scene = scene, Pos = m.GetGamePos(), Label = name } });
@@ -122,7 +123,7 @@ internal static class Travel
         }
         var rot = Game.Player.GameRot.eulerAngles;
         bool going = Game.Scenario.LoadScenario(to.Scene, new PosRot(to.Pos, rot));
-        message = going ? "Going to " + to.Label + "…" : "The game refused to load " + to.Scene + " from here.";
+        message = going ? "Going to " + to.Label + "…" : "The game refused to load " + Game.AreaName(to.Scene) + " from here.";
         return going;
     }
 

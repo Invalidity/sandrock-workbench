@@ -10,15 +10,18 @@ Made for the Epic version, game V1.4.2.1. Steam is untested.
 
 | Section | Features |
 |---|---|
-| Player | God mode, health regeneration, infinite stamina and endurance, no fall damage, damage dealt (up to 10×) and taken (down to 0), move speed (up to 3×), jump height (up to 4×), experience and knowledge (up to 5×), gain a level or knowledge points, add gols, permanent stat boosts |
-| Items | Add any item in the quantity and quality you pick. See how many you own and which storage holds them, and open storage boxes from anywhere (cabinets are listed only) |
-| People | Summon, go to, talk, give a gift, raise favour. Filter by area or romance |
+| Player | God mode, health regeneration, infinite stamina and endurance, no fall damage, damage dealt (up to 10×) and taken (down to 0), guns without ammo, enemies that ignore you, equipment of any level. Gathering damage, drop amounts and loot pickup (up to 5×), dig radius (up to 3×). Levels, knowledge points, gols, permanent stats, backpack and storage box slots in the amount you choose |
+| Movement | Move and mount speed (up to 3×), jump height (up to 4×), jetpack anywhere, camera distance, height and zoom |
+| Items | Add any item in the quantity and quality you pick. See how many you own, which storage holds them and where to get more. Open storage boxes, cabinets, party tables and fish tanks from anywhere, equipment stands in their own area |
+| People | Summon, go to, talk, give a gift, change favour or the relationship level. Best gifts for today, birthday list and reminder, no jealousy. Filter by area or romance |
 | Travel | Bus stops, shops, landmarks and your map marker, with a Back list that also returns summoned people |
-| Quests | Running quests, go to the objective, track, skip item and counting steps, back up one save or all of them |
-| Workshop | Instant crafting and cooking, production speed (up to 10×), no fuel or water, one of each ingredient, free assembly, unlock blueprints and recipes |
-| World | Freeze time, skip an hour, gathering damage and drop amounts (up to 5×), dig radius (up to 3×), fish do not flee the net |
+| Quests | Running quests, go to the objective, track, skip item and counting steps |
+| Machines | Instant crafting and cooking, production speed (up to 10×), no fuel or water, or less fuel, water and fertiliser, one of each ingredient, free assembly, unlock blueprints and recipes |
+| World | Freeze, slow or skip time, stay up past 3 AM, weather, faster crops, crops without water or fertiliser, more commissions at once, new commissions on the board, open doors at any hour, restock every shop, Critters, Game Center tokens |
 
-One search box covers all of it. The whole game pauses while the menu is open, conversations and sound included. With the menu closed, a small line at the bottom left lists what is switched on.
+[FEATURES.md](FEATURES.md) lists every switch, its range and whether it writes to your save. [CHANGELOG.md](CHANGELOG.md) has what changed in each version.
+
+One search box covers all of it. The whole game pauses while the menu is open, conversations and sound included. With the menu closed, a small line at the bottom left lists what is switched on. Pin up to nine switches or sliders to change them there with the number keys.
 
 | People | World |
 |---|---|
@@ -39,7 +42,7 @@ flowchart TD
     F -->|No| G[Skipped]
 ```
 
-Of the game's 107 counting steps, 45 can be skipped.
+Of the game's 106 counting steps, 46 can be skipped. Each of them was tried, and the quest moved on.
 
 ![The Quests section, with one step asking for a second click before it is skipped](docs/quests.png)
 
@@ -59,7 +62,9 @@ Switches start off after a restart. Turn on "Remember my switches for this chara
 
 ## Restore a backup
 
-Backups are in `BepInEx\SandrockWorkbench-backups\`. Restoring a folder made with "Back up all saves" puts every character back to that time.
+In the game, open Settings › Restore a backup, pick a backup and press "Copy to an empty slot" next to a save. It goes into a free manual slot of that character and replaces nothing. Then load it from the game's load window.
+
+To put every save back at once, or when the game does not start, do it by hand. Backups are in `BepInEx\SandrockWorkbench-backups\`. Restoring a folder made with "Back up all saves" puts every character back to that time.
 
 1. Close the game and wait until the Epic launcher has finished syncing.
 2. Open `%USERPROFILE%\AppData\LocalLow\Pathea Games\My Time at Sandrock\Epic\` and then the folder with the long name. It holds your `.save` files.
@@ -76,7 +81,7 @@ For a single file made with "Back up save", move out only the save it replaces. 
 3. Close the game and extract the ZIP into the game folder, the one that holds `Sandrock.exe`.
 4. Start the game, load a save and press Insert.
 
-To remove the mod, delete `BepInEx\plugins\SandrockWorkbench\`.
+To remove the mod, delete `BepInEx\plugins\SandrockWorkbench\`. Your saves load without it. What was marked "Writes to save" stays, added slots included. Settings and backups stay in `BepInEx\config\` and `BepInEx\SandrockWorkbench-backups\` until you delete them.
 
 ## Build from source
 
@@ -96,17 +101,21 @@ The build reads the game's own DLLs from `GamePath` and copies `SandrockWorkbenc
 | Open or close the menu | Insert |
 | Close the menu | Esc |
 | Back: undo the last jump or summon | Period ( . ) |
+| Pinned switches, then 1 to 9 | Comma ( , ) |
 | Go to map marker | None |
 
-All but Esc can be changed under Settings, which refuses keys the game already uses.
+All but Esc can be changed under Settings, which refuses keys that the game or another mod with BepInEx settings already uses.
 
 ## Before you use it on a save you care about
 
-- Save the game, then press "Back up all saves" under Quests. It copies the save files, so progress since your last save is not in the copy. Old backups are never removed, so delete them yourself when they take up too much space.
+- Save the game, then press "Back up all saves" under Settings. It copies the save files, so progress since your last save is not in the copy. Old backups are never removed, so delete them yourself when they take up too much space.
 - Back up before skipping quest steps. A skip can still have effects later in the quest line.
 - Raising favour to the maximum also triggers the game's own friendship perks.
 - "One of each ingredient" makes recycling return less while it is on.
-- Move speed works on foot, not on a mount.
+- Another mod's multiplier also applies to what you add here. With a 2× relationship multiplier, adding 7 favour gives 14. Settings › Other mods names the mods that change the same things.
+- Turn "Enemies ignore you" off for boss fights, sparring and tournaments.
+- Staying up past 3 AM skips that night's rest and the save the game makes at bedtime.
+- A storage box you pick up goes back to its normal number of slots.
 - Freeze time also stops your machines and crops.
 
 ## Licence

@@ -45,6 +45,14 @@ internal static class Game
 
     public static bool IsRuin(AdditiveScene s) => s.ToString().Contains("Dungeon");
 
+    // The game has only code names for its areas, such as YanHome.
+    public static string AreaName(AdditiveScene s)
+    {
+        if (s == AdditiveScene.Main) return "Outside";
+        string words = System.Text.RegularExpressions.Regex.Replace(s.ToString().Replace("_", " "), "(?<=[a-z])(?=[A-Z0-9])", " ");
+        return words.EndsWith(" Home") && !words.StartsWith("Player") ? words.Substring(0, words.Length - 5) + "'s home" : words;
+    }
+
     public static AdditiveScene Scene => Scenario?.CurScene ?? AdditiveScene.Faraway;
 
     public static Vector3 PlayerPos

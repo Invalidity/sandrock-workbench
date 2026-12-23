@@ -16,16 +16,17 @@ internal sealed class InputCapture : IInputReceiver
     public bool Held { get; private set; }
     private StateType? hiddenBy;
 
-    public void Hold()
+    public void Hold(bool cursor = true)
     {
         if (Held) return;
         Module<InputModule>.Self.Mgr.AddSpecialReceiver(this, Priority);
+        Held = true;
+        if (!cursor) return;
         Singleton<MouseStateAccessor>.Instance.AddShow(this);
         // Sandfishing and a few other screens use the mouse but hide the cursor.
         var mouse = UISystemMgr.Instance.UIMouseMgr;
         hiddenBy = mouse.onlyHideMouseView ? UISystemMgr.Instance.CurStateType : (StateType?)null;
         if (hiddenBy != null) mouse.SetMouseOnlyHideView(false);
-        Held = true;
     }
 
     public void Release()

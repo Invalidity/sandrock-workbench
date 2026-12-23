@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using Pathea.InfoTip;
 using Pathea.ActorNs;
 using Pathea.FrameworkNs;
 using Pathea.SummaryNs;
@@ -39,6 +40,8 @@ internal sealed class Host : MonoBehaviour
 
     private void OnApplicationFocus(bool focus) => Pause.FocusChanged();
 
+    private bool warned;
+
     private void LateUpdate()
     {
         Pause.Update(Menu != null && Menu.Open);
@@ -47,6 +50,11 @@ internal sealed class Host : MonoBehaviour
         {
             // Each loaded save builds a new player, and spots or people from
             // the last one mean nothing here.
+            if (lastActor == null && !warned)
+            {
+                warned = true;
+                if (Compatibility.Warning(Pathea.Version.GetDetailString()) is string warning) Module<InfoTipMgr>.Self.SendSimpleTip(warning);
+            }
             lastActor = Game.Actor;
             Travel.BackStack.Clear();
             // Cheats meant for one character must not follow into another's save.
@@ -76,6 +84,18 @@ internal sealed class Host : MonoBehaviour
         Menu ??= Menu.Create(transform);
         if (Menu.Open) Menu.Close();
         else Menu.Show();
+    }
+
+    // The window takes its colours when it is built.
+    public void Restyle()
+    {
+        Menu.Close();
+        Destroy(Menu.gameObject);
+        Menu = Menu.Create(transform);
+        Destroy(QuickBar.gameObject);
+        QuickBar = QuickBar.Create(transform);
+        Menu.ShowSection("Settings");
+        Menu.Show();
     }
 
     // For actions that open one of the game's own windows: the menu has to give

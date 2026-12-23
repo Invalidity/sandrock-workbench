@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using TMPro;
 using UnityEngine;
@@ -11,20 +9,38 @@ internal sealed partial class Menu
 {
     private int skipArmed = -1;
 
+    // Null shows the settings, "" the list of backups, anything else that backup.
+    private string restoring;
+
+    private void BuildRestore()
+    {
+        var set = SaveBackup.Sets().Find(s => s.Path == restoring);
+        var body = Page("Restore a backup", "Puts a copy in an empty save slot. Your other saves stay as they are.");
+        var back = Kit.Row(body, 8, 0, 0, 0, "Actions");
+        Kit.Size(back, h: 36);
+        Kit.Button(back.transform, set == null ? "Back to settings" : "Back to the list", () => { restoring = set == null ? null : ""; Rebuild(); }, Kit.Look.Normal, 36);
+        var sets = SaveBackup.Sets();
+        if (sets.Count == 0) { GroupTitle(body, "There are no backups yet."); return; }
+
+        GroupTitle(body, set == null ? "Backups, newest first" : "Saves in the backup of " + When(set.When));
+        var box = Kit.Column(body, 0, 0, "Backups");
+        var back2 = box.gameObject.AddComponent<Image>();
+        back2.sprite = Kit.Rounded; back2.type = Image.Type.Sliced; back2.color = Theme.Surface;
+        if (set == null)
+            foreach (var s in sets.Take(50))
+                SettingRow(box.transform, When(s.When), s.Files.Length == 1 ? "1 save" : s.Files.Length + " saves", r =>
+                    Kit.Button(r, "Show saves", () => { restoring = s.Path; Rebuild(); }, Kit.Look.Normal, 32));
+        else
+            foreach (var (file, info) in set.Files.Select(f => (f, SaveBackup.Read(f))).Where(x => x.Item2 != null).OrderByDescending(x => x.Item2.systemTime))
+                SettingRow(box.transform, info.playerName + ", level " + info.playerLevel, "Year " + info.gameTime.Year + ", month " + info.gameTime.Month + ", day " + info.gameTime.Day + " · saved " + When(info.systemTime), r =>
+                    Kit.Button(r, "Copy to an empty slot", () => Try("Restore a backup", () => Say(SaveBackup.Restore(file))), Kit.Look.Normal, 32));
+
+        string When(System.DateTime t) => t.ToString("d MMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private void BuildQuests()
     {
-        var body = Page("Quests", "Skip fetches a step's items or fills its count. Conversations and their choices stay yours.");
-        var actions = Kit.Row(body, 8, 0, 0, 0, "Actions");
-        Kit.Size(actions, h: 36);
-        Kit.Button(actions.transform, "Back up all saves", () => Try("Back up all saves", () => { SaveBackup.All(out string message); Say(message); }), Kit.Look.Normal, 36);
-        Kit.Button(actions.transform, "Back up save", () => Try("Back up save", () => Say(SaveBackup.Newest())), Kit.Look.Normal, 36);
-        Kit.Button(actions.transform, "Open backups folder", () => Try("Open backups folder", () =>
-        {
-            Directory.CreateDirectory(SaveBackup.Folder);
-            Process.Start(SaveBackup.Folder);
-            Say("Opened the backups folder.");
-        }), Kit.Look.Normal, 36);
-
+        var body = Page("Quests", "Skip fetches a step's items or fills its count, and writes to your save. Conversations stay yours.");
         var quests = Quests.Running();
         if (quests.Count == 0) { GroupTitle(body, "You have no running quests."); return; }
         foreach (var g in quests.GroupBy(q => q.Group))
@@ -68,7 +84,7 @@ internal sealed partial class Menu
         {
             skipArmed = q.Id;
             Rebuild();
-            Say(plan.Risk + " Back up your save first if unsure, then click again.");
+            Say(plan.Risk + " If unsure, back up your save first under Settings, then click again.");
             return;
         }
         skipArmed = -1;

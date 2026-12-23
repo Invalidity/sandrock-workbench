@@ -93,4 +93,7 @@ internal static class Text
 {
     public static bool Matches(string text, string query) =>
         text != null && text.IndexOf(query, System.StringComparison.CurrentCultureIgnoreCase) >= 0;
+
+    // For descriptions, where "pen" should not find "happen".
+    public static bool HasWord(string text, string query) => Matches(" " + text, " " + query);
 }

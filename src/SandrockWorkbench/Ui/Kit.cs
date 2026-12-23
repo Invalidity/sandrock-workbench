@@ -8,18 +8,25 @@ using UnityEngine.UI;
 
 namespace SandrockWorkbench.Ui;
 
+internal enum ThemeName { Neutral, Workshop }
+
 internal static class Theme
 {
-    public static readonly Color Panel = Hex("16181b");
-    public static readonly Color Surface = Hex("1f2226");
-    public static readonly Color Hover = Hex("282c31");
-    public static readonly Color Line = Hex("30343a");
-    public static readonly Color TextC = Hex("e7e9ec");
-    public static readonly Color Dim = Hex("9ba2ac");
-    public static readonly Color Accent = Hex("56b8ad");
-    public static readonly Color OnAccent = Hex("0b1a18");
-    public static readonly Color Warn = Hex("f0a25e");
-    public static readonly Color Selected = Hex("263a37");
+    public static Color Panel, Surface, Hover, Line, TextC, Dim, Accent, OnAccent, Warn, Selected;
+
+    static Theme() => Use(ThemeName.Neutral);
+
+    // Takes effect on what is built afterwards.
+    public static void Use(ThemeName name)
+    {
+        string[] c = name == ThemeName.Workshop
+            ? new[] { "1d1814", "282119", "332a20", "43382c", "f0e9df", "b3a696", "dba04a", "1f1405", "ee7f5c", "44341f" }
+            : new[] { "16181b", "1f2226", "282c31", "30343a", "e7e9ec", "9ba2ac", "56b8ad", "0b1a18", "f0a25e", "263a37" };
+        Panel = Hex(c[0]); Surface = Hex(c[1]); Hover = Hex(c[2]); Line = Hex(c[3]); TextC = Hex(c[4]);
+        Dim = Hex(c[5]); Accent = Hex(c[6]); OnAccent = Hex(c[7]); Warn = Hex(c[8]); Selected = Hex(c[9]);
+    }
+
+    public static string Tag(Color c) => "<color=#" + ColorUtility.ToHtmlStringRGB(c) + ">";
 
     public static Color Hex(string h)
     {
